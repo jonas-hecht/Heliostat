@@ -1,9 +1,10 @@
 import { createServer, type Server, type Socket } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ModbusException, ModbusTcpClient, RegisterBlock } from '../server/devices/modbus.ts';
 import { ShellyPlug } from '../server/devices/shelly.ts';
 import { classify, parseChargeState, TeslaBleProxy } from '../server/devices/tesla.ts';
-import { desiredPlugState } from '../server/services/plugs.ts';
+import { nullLogger, type Logger } from '../server/log.ts';
+import { desiredPlugState, PlugService } from '../server/services/plugs.ts';
 
 // ------------------------------------------------------------------ Modbus (against a local fake server)
 
@@ -214,3 +215,25 @@ describe('desiredPlugState', () => {
     expect(desiredPlugState(plug, null, null).on).toBeNull();
   });
 });
+
+describe('PlugService', () => {
+  it('logs the home battery SoC and threshold when it switches a (fake) plug', async () => {
+    const lines: string[] = [];
+    const log: Logger = { ...nullLogger, info: (m: string) => void lines.push(m) };
+    let on = true;
+    const svc = new PlugService({
+      log,
+      batterySoc: () => 41.4,
+      onChange: () => {},
+      factory: () => ({
+        read: async () => ({ on, powerW: on ? 2000 : 0, energyKwh: 1 }),
+        set: async (v: boolean) => void (on = v),
+      }),
+    });
+    svc.start([{ id: 'rod', name: 'Heating rod', host: 'fake', enabled: true, minBatterySoc: 50 }]);
+    await vi.waitFor(() => expect(on).toBe(false));
+    svc.stop();
+    expect(lines).toContain('Heating rod: switched off (home battery 41%, allowed from 50%)');
+  });
+});
+

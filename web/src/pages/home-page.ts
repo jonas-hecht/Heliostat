@@ -137,12 +137,13 @@ export class HsHomePage extends LitElement {
       <h2><span class="dot" style="background:var(--c-plug)"></span>Smart plugs</h2>
       ${plugs.map((p) => {
         const cfg = settings.find((x) => x.id === p.id);
+        const rule = cfg && cfg.minBatterySoc > 0 ? `Allowed while home battery ≥ ${cfg.minBatterySoc} %` : 'Always on';
+        // the reason is optional and may repeat the rule
+        const details = [rule, p.reason].filter((x, i, all) => x && all.indexOf(x) === i).join(' · ');
         return html`<div class="plug">
           <div class="grow">
             <div class="name">${p.name}</div>
-            <div class="muted small">
-              ${cfg && cfg.minBatterySoc > 0 ? `Allowed while home battery ≥ ${cfg.minBatterySoc} %` : 'Always on'} · ${p.reason}
-            </div>
+            <div class="muted small">${details}</div>
           </div>
           <div style="text-align:right">
             ${!p.online

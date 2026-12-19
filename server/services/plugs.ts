@@ -25,17 +25,24 @@ export function desiredPlugState(
 ): { on: boolean | null; reason: string } {
   if (plug.minBatterySoc <= 0) return { on: true, reason: 'Always on' };
   if (batterySoc === null) {
-    return { on: previous, reason: 'Home battery SoC unknown – keeping current state' };
+    return { on: previous, reason: "" };
   }
   const soc = Math.round(batterySoc);
-  if (soc < plug.minBatterySoc) return { on: false, reason: `Home battery ${soc}% < ${plug.minBatterySoc}%` };
+  if (soc < plug.minBatterySoc) return { on: false, reason: "" };
   if (soc >= plug.minBatterySoc + PLUG_SOC_HYSTERESIS || previous === null || previous === true) {
-    return { on: true, reason: `Home battery ${soc}% ≥ ${plug.minBatterySoc}%` };
+    return { on: true, reason: "" };
   }
   return {
     on: false,
     reason: `Home battery ${soc}% – waiting for ${plug.minBatterySoc + PLUG_SOC_HYSTERESIS}% to switch on again`,
   };
+}
+
+/** Why a plug was switched, for the log (the UI shows the rule separately). */
+function switchContext(plug: PlugSettings, batterySoc: number | null): string {
+  if (plug.minBatterySoc <= 0) return 'always on';
+  if (batterySoc === null) return 'home battery SoC unknown';
+  return `home battery ${Math.round(batterySoc)}%, allowed from ${plug.minBatterySoc}%`;
 }
 
 interface PlugEntry {
@@ -153,10 +160,11 @@ export class PlugService {
         this.log.info(`${e.settings.name}: connected (${r.on ? 'on' : 'off'}, ${Math.round(r.powerW)} W)`);
       }
       e.offlineSince = null;
-      const desired = desiredPlugState(e.settings, this.batterySoc(), e.state.desiredOn ?? r.on);
+      const soc = this.batterySoc();
+      const desired = desiredPlugState(e.settings, soc, e.state.desiredOn ?? r.on);
       if (desired.on !== null && desired.on !== r.on) {
         await e.device.set(desired.on);
-        this.log.info(`${e.settings.name}: switched ${desired.on ? 'on' : 'off'} (${desired.reason})`);
+        this.log.info(`${e.settings.name}: switched ${desired.on ? 'on' : 'off'} (${switchContext(e.settings, soc)})`);
         r = { ...r, on: desired.on, powerW: desired.on ? r.powerW : 0 };
       }
       e.state = {
