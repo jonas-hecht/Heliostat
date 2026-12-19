@@ -13,8 +13,6 @@ At the moment only the following externals are supported:
 - **Tesla** controlled locally over Bluetooth via [TeslaBleHttpProxy](https://github.com/wimaha/TeslaBleHttpProxy) (≥ 2.5.0)
 - **Shelly plugs** (Plug M Gen3 / Gen2+ RPC, Gen1 Plug S auto-detected), e.g. for a heating rod
 
-> A heliostat is a mirror that follows the sun and directs its light where it is needed.
-
 ![Landing Page](/landing-page.png)
 
 ## Features
@@ -38,8 +36,6 @@ docker compose up -d --build
 Data (SQLite, embedded – no database server needed) lives in `./data`. The container fixes the ownership of that
 directory on start and then runs as the unprivileged `node` user (uid 1000). Then open the UI, log in, and either configure the devices under *Settings* or use
 *Settings → Import from evcc* (URL + evcc password; tick "Settings" to take over devices and prices).
-
-Behind Caddy see [`Caddyfile.example`](Caddyfile.example). The UI uses relative URLs, so it also works below a sub-path.
 
 | Environment     | Default         | Meaning                                              |
 | --------------- | --------------- | ---------------------------------------------------- |
@@ -139,9 +135,7 @@ web/                                                      – Lit UI
 ### Offline view (HTTPS)
 
 The UI keeps the last received data in the browser. To also *open* the page while Heliostat is down, the browser
-needs the service worker, which only runs over HTTPS with a certificate the browser trusts. With Caddy's
-`tls internal`, import Caddy's root certificate (`<caddy data>/caddy/pki/authorities/local/root.crt`) as a trusted
-authority on every device, then open the page once while the server is up.
+needs the service worker, which only runs over HTTPS with a certificate the browser trusts.
 
 ## Security
 
@@ -152,9 +146,6 @@ talks to (Modbus, Shelly, TeslaBleHttpProxy) are unauthenticated as well.
 
 ## Known limitations
 
-- The proxy key in use has the *charging manager* role. Starting/stopping and setting the current work with it;
-  whether the car accepts **`set_charge_limit`** with this role is unverified – if not, Heliostat shows the error and
-  an *owner* key has to be enrolled in the proxy.
 - Shelly devices with authentication enabled are not supported yet.
 - No forecasts, no dynamic tariffs (by design for now). Statistics always cover the complete timeline.
 
