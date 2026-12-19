@@ -11,6 +11,9 @@ import { errMsg } from '../log.ts';
 import { chargingSchema, settingsSchema } from '../settings.ts';
 import { Auth } from './auth.ts';
 
+/** When this process started: the log viewer shows only this run's logs by default. */
+const STARTED_AT = Math.floor(performance.timeOrigin);
+
 export interface ServerOptions {
   app: App;
   adminPassword: string | undefined;
@@ -82,13 +85,22 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
         q: z.string().max(200).optional(),
         before: z.coerce.number().int().positive().optional(),
         limit: z.coerce.number().int().min(1).max(1000).default(200),
+        /** 1 = include the logs of earlier runs; by default only those since this process started */
+        all: z.enum(['0', '1']).optional(),
       })
       .parse(req.query);
     const levels = q.level
       ? (q.level.split(',').filter((l) => ['debug', 'info', 'warn', 'error'].includes(l)) as LogLevel[])
       : undefined;
     return {
-      entries: app.db.queryLogs({ levels, source: q.source || undefined, text: q.q || undefined, beforeId: q.before, limit: q.limit }),
+      entries: app.db.queryLogs({
+        levels,
+        source: q.source || undefined,
+        text: q.q || undefined,
+        beforeId: q.before,
+        sinceTs: q.all === '1' ? undefined : STARTED_AT,
+        limit: q.limit,
+      }),
       sources: app.db.logSources(),
     };
   });

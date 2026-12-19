@@ -8,6 +8,8 @@ export interface ScheduleRun {
   amps: number;
   /** Set once the car was seen plugged in during the run. */
   sawPluggedIn: boolean;
+  /** Raising the car's charge limit to the target failed (e.g. key without permission) – don't retry. */
+  limitFailed?: boolean;
 }
 
 /** A run ends at the latest this long after its start (e.g. car never plugged in). */

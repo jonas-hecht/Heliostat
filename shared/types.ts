@@ -113,6 +113,11 @@ export interface CarState {
   chargeLimitSoc: number | null;
   /** Limit requested in Heliostat while the car was asleep; applied when it is awake again. */
   pendingChargeLimitSoc: number | null;
+  /**
+   * Set while a schedule has raised the car's charge limit to its target SoC: the limit set in the
+   * car (raisedTo) and the user's normal limit that is restored after the schedule (restoreTo).
+   */
+  scheduleLimit: { raisedTo: number; restoreTo: number } | null;
   requestedAmps: number | null;
   actualAmps: number | null;
   powerW: number | null;

@@ -23,7 +23,7 @@ At the moment only the following externals are supported:
   charging control, smart plugs, today's totals.
 - **Statistics** – complete timeline: consumption (house/car), self-produced, grid import/export with cost and
   feed-in revenue, car energy, plugs, home battery SoC history, energy per day. Every chart has a table view.
-- **Log viewer** – filter by level/source, full-text search, live tail.
+- **Log viewer** – logs since the last start (earlier runs on request), filter by level/source, full-text search, live tail.
 - **Settings** – prices, devices, timing; **import from evcc** (history + settings).
 - Works on phone and desktop, light/dark mode. Without a server connection the last known data is shown with a warning.
 - Everybody on the network can read; everything that changes something requires the admin password.
@@ -80,6 +80,11 @@ own when plugged in). Charging Heliostat started itself is stopped when the dema
 
 **Charge limit**: the car's own limit is the single source of truth. Changing it in Heliostat changes it in the car –
 immediately if the car is awake, otherwise when it wakes up next (the car is not woken just for that).
+A **schedule** whose target SoC is above the car's limit raises the limit to the target while it runs. Once the
+schedule is over and the car has stopped charging, the previous limit is set again (when the car is awake next – it
+is not woken for that). A limit chosen in Heliostat meanwhile becomes the one restored afterwards; a limit changed in
+the Tesla app meanwhile is kept as it is. If the car refuses the new limit, the schedule charges up to the car's
+current limit.
 
 ### Sleep behaviour (Tesla)
 
@@ -130,6 +135,13 @@ server/
 shared/types.ts                                           – API types used by server and UI
 web/                                                      – Lit UI
 ```
+
+### Offline view (HTTPS)
+
+The UI keeps the last received data in the browser. To also *open* the page while Heliostat is down, the browser
+needs the service worker, which only runs over HTTPS with a certificate the browser trusts. With Caddy's
+`tls internal`, import Caddy's root certificate (`<caddy data>/caddy/pki/authorities/local/root.crt`) as a trusted
+authority on every device, then open the page once while the server is up.
 
 ## Security
 

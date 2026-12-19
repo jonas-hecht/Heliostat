@@ -36,6 +36,8 @@ class FakeCar implements CarVehicle {
   async chargeState(): Promise<ChargeState> {
     this.calls.push('read');
     if (this.sleep === 'asleep') throw new TeslaError('asleep', 'vehicle is sleeping');
+    // like the real car: charging ends at the charge limit
+    if (this.cs.charging && this.cs.soc >= this.cs.chargeLimitSoc) this.cs = { ...this.cs, charging: false, chargingState: 'Complete' };
     const amps = this.cs.charging ? this.cs.requestedAmps : 0;
     return { ...this.cs, actualAmps: amps, powerW: amps * 690 };
   }
@@ -46,8 +48,11 @@ class FakeCar implements CarVehicle {
   async wakeUp() {
     this.cmd('wake');
   }
+  failLimit = false;
+
   async chargeStart() {
     this.cmd('start');
+    if (this.cs.soc >= this.cs.chargeLimitSoc) throw new TeslaError('command', 'complete');
     this.cs = { ...this.cs, charging: true, chargingState: 'Charging' };
   }
   async chargeStop() {
@@ -60,6 +65,7 @@ class FakeCar implements CarVehicle {
   }
   async setChargeLimit(p: number) {
     this.cmd(`limit:${p}`);
+    if (this.failLimit) throw new TeslaError('command', 'unauthorized');
     this.cs = { ...this.cs, chargeLimitSoc: p };
   }
 
@@ -292,3 +298,87 @@ describe('CarController – charge limit', () => {
     expect(t.ctl.state.pendingChargeLimitSoc).toBeNull();
   });
 });
+
+describe('CarController – schedules raise the charge limit and restore it afterwards', () => {
+  const schedules = [{ id: 's', enabled: true, days: [1, 2, 3, 4, 5, 6, 7], time: '10:30', targetSoc: 80, amps: 16 }];
+  const atLimit = (t: ReturnType<typeof setup>) => (t.fake.cs = { ...t.fake.cs, soc: 53, chargeLimitSoc: 50, chargingState: 'Complete' });
+
+  it('raises the limit to the target, charges, and restores the normal limit once charging stopped', async () => {
+    const t = setup({ schedules });
+    atLimit(t);
+    await t.advance(34 * 60_000);
+    const calls = t.fake.wakingCalls();
+    expect(calls).toEqual(['wake', 'limit:80', 'start']);
+    expect(t.ctl.state.scheduleLimit).toEqual({ raisedTo: 80, restoreTo: 50 });
+    expect(t.ctl.decision.mode).toBe('schedule');
+
+    t.fake.cs = { ...t.fake.cs, soc: 80 }; // target reached – the car stops at the raised limit
+    await t.advance(3 * 60_000);
+    expect(t.fake.wakingCalls().slice(3)).toEqual(['limit:50']);
+    expect(t.fake.cs.chargeLimitSoc).toBe(50);
+    expect(t.ctl.state.scheduleLimit).toBeNull();
+    expect(t.ctl.state.chargeLimitSoc).toBe(50);
+  });
+
+  it('does not touch the limit when the target is below the car limit', async () => {
+    const t = setup({ schedules: [{ ...schedules[0], targetSoc: 70 }] }); // car limit 80
+    await t.advance(34 * 60_000);
+    expect(t.fake.wakingCalls().filter((c) => c.startsWith('limit'))).toEqual([]);
+    expect(t.ctl.state.scheduleLimit).toBeNull();
+  });
+
+  it('keeps a limit changed in the car (Tesla app) during the schedule instead of restoring', async () => {
+    const t = setup({ schedules });
+    atLimit(t);
+    await t.advance(34 * 60_000);
+    t.fake.cs = { ...t.fake.cs, chargeLimitSoc: 90 }; // changed in the Tesla app
+    await t.advance(60_000);
+    expect(t.ctl.state.scheduleLimit).toBeNull();
+    t.fake.cs = { ...t.fake.cs, soc: 80 };
+    await t.advance(3 * 60_000);
+    expect(t.fake.wakingCalls().filter((c) => c.startsWith('limit'))).toEqual(['limit:80']);
+    expect(t.fake.cs.chargeLimitSoc).toBe(90);
+  });
+
+  it('a limit set in Heliostat during the schedule becomes the limit restored afterwards', async () => {
+    const t = setup({ schedules });
+    atLimit(t);
+    await t.advance(34 * 60_000);
+    await expect(t.ctl.setChargeLimit(60)).resolves.toEqual({ applied: false, pending: false, afterSchedule: true });
+    await t.advance(60_000);
+    expect(t.fake.cs.chargeLimitSoc).toBe(80); // still raised while the schedule runs
+    t.fake.cs = { ...t.fake.cs, soc: 80 };
+    await t.advance(3 * 60_000);
+    expect(t.fake.cs.chargeLimitSoc).toBe(60);
+    expect(t.ctl.state.scheduleLimit).toBeNull();
+  });
+
+  it('gives up once if the car refuses the new limit (no retry loop, no start attempts)', async () => {
+    const t = setup({ schedules });
+    atLimit(t);
+    t.fake.failLimit = true;
+    await t.advance(2 * 3600_000);
+    const calls = t.fake.wakingCalls();
+    expect(calls.filter((c) => c.startsWith('limit'))).toHaveLength(1);
+    expect(calls).not.toContain('start');
+    expect(t.ctl.state.scheduleLimit).toBeNull();
+  });
+
+  it('restores the limit only when the car is awake again – it does not wake the car for it', async () => {
+    const t = setup({ schedules });
+    atLimit(t);
+    await t.advance(34 * 60_000);
+    // unplugged before the target was reached and asleep right away
+    t.fake.cs = { ...t.fake.cs, pluggedIn: false, charging: false, chargingState: 'Disconnected' };
+    t.fake.sleep = 'asleep';
+    await t.advance(3 * 3600_000);
+    expect(t.fake.wakingCalls()).toEqual(['wake', 'limit:80', 'start']);
+    expect(t.fake.cs.chargeLimitSoc).toBe(80);
+    expect(t.ctl.state.scheduleLimit).toEqual({ raisedTo: 80, restoreTo: 50 });
+    t.fake.sleep = 'awake'; // woken by the user
+    await t.advance(60_000);
+    expect(t.fake.cs.chargeLimitSoc).toBe(50);
+    expect(t.ctl.state.scheduleLimit).toBeNull();
+  });
+});
+

@@ -14,6 +14,11 @@ import { errMsg, type Logger } from '../log.ts';
  *    Otherwise no reads, so the car can fall asleep (~2 min after the last read).
  *  - The car is woken only (a) when a schedule starts and (b) when the smart charging threshold
  *    is reached, and in both cases only if it is (probably) plugged in and below its limit.
+ *
+ * Charge limit: the limit set in the car is the source of truth. A schedule whose target is above
+ * it raises the car's limit to the target while it runs; once the run is over and the car has
+ * stopped charging, the previous ("normal") limit is set again. If the limit is changed in the car
+ * (Tesla app) in between, that change wins and nothing is restored.
  */
 
 export interface CarVehicle {
@@ -51,6 +56,8 @@ const FRESH_DATA_MS = 90_000;
 const AMPS_CHANGE_MIN_INTERVAL_MS = 30_000;
 const SMART_WAKE_COOLDOWN_MS = 15 * 60_000;
 const SCHEDULE_WAKE_RETRY_MS = 5 * 60_000;
+const LIMIT_RESTORE_RETRY_MS = 5 * 60_000;
+const LIMIT_RESTORE_ATTEMPTS = 3;
 const TICK_MS = 5_000;
 
 export class CarController {
@@ -82,6 +89,8 @@ export class CarController {
   private lastCommandAt = 0;
   private lastAmpsChangeAt = 0;
   private wakeRequestedAt = 0;
+  private lastRestoreAttempt = 0;
+  private restoreAttempts = 0;
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   private stopped = true;
@@ -124,6 +133,7 @@ export class CarController {
       soc: null,
       chargeLimitSoc: null,
       pendingChargeLimitSoc: null,
+      scheduleLimit: null,
       requestedAmps: null,
       actualAmps: null,
       powerW: null,
@@ -182,9 +192,21 @@ export class CarController {
     this.save();
   }
 
-  /** Set the car's charge limit. Applied now if the car is awake, otherwise when it wakes up next. */
-  async setChargeLimit(percent: number): Promise<{ applied: boolean; pending: boolean }> {
+  /**
+   * Set the car's (normal) charge limit. Applied now if the car is awake, otherwise when it wakes up
+   * next. While a schedule has raised the limit, this changes the limit restored after the schedule.
+   */
+  async setChargeLimit(percent: number): Promise<{ applied: boolean; pending: boolean; afterSchedule?: boolean }> {
     if (!this.vehicle) throw new Error('No car configured');
+    if (this.state.scheduleLimit) {
+      this.state.scheduleLimit = { ...this.state.scheduleLimit, restoreTo: percent };
+      this.state.pendingChargeLimitSoc = null;
+      this.log.info(`Charge limit ${percent}% will be set after the schedule`);
+      this.save();
+      this.onChange();
+      this.kick();
+      return { applied: false, pending: false, afterSchedule: true };
+    }
     if (this.state.sleep === 'awake' && this.recentlyChecked()) {
       await this.withVehicle((v) => v.setChargeLimit(percent));
       this.lastCommandAt = this.now();
@@ -265,7 +287,7 @@ export class CarController {
     this.decision = decide({
       charging: this.charging,
       car: this.carSettings,
-      carData: this.state.lastDataUpdate === null ? null : this.state,
+      carData: this.state.lastDataUpdate === null ? null : { ...this.state, chargeLimitSoc: this.effectiveLimit() },
       smart,
       run: this.run,
       appStartedCharging: this.appStartedCharging,
@@ -276,13 +298,19 @@ export class CarController {
     // 6) act
     if (this.state.sleep === 'awake') {
       await this.applyPendingLimit(v);
+      await this.applyScheduleLimit(v, now);
       await this.act(v, now);
     } else {
       await this.maybeWake(v, smart, now);
-      if (this.state.sleep === 'asleep') {
-        this.decision = { ...this.decision, reason: `${this.decision.reason} (car asleep)` };
-      }
     }
+  }
+
+  /** The limit the car will charge to: a running schedule raises it to its target (unless that failed). */
+  private effectiveLimit(): number | null {
+    const limit = this.state.chargeLimitSoc;
+    const run = this.run;
+    if (limit === null || !run || run.limitFailed || this.state.pluggedIn === false) return limit;
+    return Math.max(limit, run.targetSoc);
   }
 
   // ------------------------------------------------------------------ steps
@@ -376,7 +404,8 @@ export class CarController {
       const sinceCommand = now - this.lastCommandAt;
       const stale = sinceCommand < PROXY_CACHE_MS; // cached data from before our last command
       this.state.soc = cs.soc;
-      this.state.chargeLimitSoc = cs.chargeLimitSoc;
+      // right after we changed the limit, the proxy still returns the old one
+      if (!stale || this.state.chargeLimitSoc === null) this.state.chargeLimitSoc = cs.chargeLimitSoc;
       this.state.pluggedIn = cs.pluggedIn;
       this.state.chargingState = cs.chargingState;
       this.state.energyAddedKwh = cs.energyAddedKwh;
@@ -559,6 +588,64 @@ export class CarController {
     }
   }
 
+  /**
+   * Raises the car's limit to the target of a running schedule, and restores the normal limit once
+   * the run is over and the car has stopped charging. Only called while the car is awake.
+   */
+  private async applyScheduleLimit(v: CarVehicle, now: number): Promise<void> {
+    const carLimit = this.state.chargeLimitSoc;
+    if (!this.dataFresh(now) || carLimit === null) return;
+    let sl = this.state.scheduleLimit;
+    if (sl && carLimit !== sl.raisedTo) {
+      this.log.info(`Charge limit was changed in the car to ${carLimit}% – keeping it (not restoring ${sl.restoreTo}% after the schedule)`);
+      sl = this.state.scheduleLimit = null;
+    }
+    const normal = sl?.restoreTo ?? carLimit;
+    const run = this.run;
+    const soc = this.state.soc;
+    let desired: number;
+    let what: string;
+    if (run) {
+      if (run.targetSoc > normal && (soc === null || soc < run.targetSoc) && this.state.pluggedIn === true) {
+        if (run.limitFailed || carLimit === run.targetSoc) return;
+        desired = run.targetSoc;
+        what = `raise charge limit ${carLimit}% → ${desired}% for the schedule (${normal}% afterwards)`;
+      } else if (sl && normal > carLimit) {
+        // the normal limit was raised above the schedule's target meanwhile
+        desired = normal;
+        what = `set charge limit to ${desired}%`;
+      } else {
+        return;
+      }
+    } else {
+      if (!sl || this.state.charging === true || now - this.lastRestoreAttempt < LIMIT_RESTORE_RETRY_MS) return;
+      desired = sl.restoreTo;
+      what = `restore charge limit ${carLimit}% → ${desired}% after the schedule`;
+    }
+    if (desired === carLimit) {
+      this.state.scheduleLimit = null;
+      return;
+    }
+    const ok = await this.command(v, what, (x) => x.setChargeLimit(desired), 'info');
+    if (ok) {
+      this.state.chargeLimitSoc = desired;
+      this.state.scheduleLimit = desired === normal ? null : { raisedTo: desired, restoreTo: normal };
+      this.restoreAttempts = 0;
+      this.lastRestoreAttempt = 0;
+      this.requestRead(PROXY_CACHE_MS + 2000);
+    } else if (run) {
+      run.limitFailed = true;
+      this.log.warn(`The car will stop charging at its own limit of ${carLimit}%`);
+    } else {
+      this.lastRestoreAttempt = now;
+      if (++this.restoreAttempts >= LIMIT_RESTORE_ATTEMPTS) {
+        this.log.error(`Could not restore the charge limit to ${desired}% – please set it manually`);
+        this.state.scheduleLimit = null;
+        this.restoreAttempts = 0;
+      }
+    }
+  }
+
   private async command(
     v: CarVehicle,
     what: string,
@@ -621,6 +708,7 @@ export class CarController {
         soc: this.state.soc,
         chargeLimitSoc: this.state.chargeLimitSoc,
         pendingChargeLimitSoc: this.state.pendingChargeLimitSoc,
+        scheduleLimit: this.state.scheduleLimit,
         pluggedIn: this.state.pluggedIn,
         chargingState: this.state.chargingState,
         requestedAmps: this.state.requestedAmps,

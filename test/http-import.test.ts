@@ -72,6 +72,15 @@ describe('HTTP API', () => {
     expect((await server.inject({ url: '/api/logs?level=info,warn' })).statusCode).toBe(200);
   });
 
+  it('shows only the logs of the current run unless asked for all', async () => {
+    app.db.insertLog(Math.floor(performance.timeOrigin) - 3600_000, 'info', 'main', 'from an earlier run');
+    app.db.insertLog(Date.now(), 'info', 'main', 'from this run');
+    const msgs = async (q: string) => ((await server.inject({ url: `/api/logs?level=info${q}` })).json().entries as { message: string }[]).map((e) => e.message);
+    expect(await msgs('')).toContain('from this run');
+    expect(await msgs('')).not.toContain('from an earlier run');
+    expect(await msgs('&all=1')).toContain('from an earlier run');
+  });
+
   it('requires login for changes', async () => {
     const put = await server.inject({ method: 'PUT', url: '/api/charging', payload: { smartEnabled: true } });
     expect(put.statusCode).toBe(401);

@@ -73,10 +73,9 @@ export class HsPowerFlow extends LitElement {
         font-size: 14px;
       }
       li .v {
-        margin-left: auto;
         white-space: nowrap;
         font-variant-numeric: tabular-nums;
-        font-weight: 500;
+        font-weight: 600;
       }
       li.zero {
         color: var(--text-2);

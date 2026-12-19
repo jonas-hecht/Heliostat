@@ -178,7 +178,7 @@ export class Db {
     return Number(res.lastInsertRowid);
   }
 
-  queryLogs(q: { levels?: LogLevel[]; source?: string; text?: string; beforeId?: number; limit: number }): LogEntry[] {
+  queryLogs(q: { levels?: LogLevel[]; source?: string; text?: string; beforeId?: number; sinceTs?: number; limit: number }): LogEntry[] {
     const where: string[] = [];
     const params: SQLInputValue[] = [];
     if (q.levels?.length) {
@@ -197,6 +197,10 @@ export class Db {
     if (q.beforeId) {
       where.push('id < ?');
       params.push(q.beforeId);
+    }
+    if (q.sinceTs !== undefined) {
+      where.push('ts >= ?');
+      params.push(q.sinceTs);
     }
     const sql = `SELECT * FROM logs ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ?`;
     params.push(q.limit);

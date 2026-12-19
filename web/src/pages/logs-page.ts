@@ -30,10 +30,14 @@ export class HsLogsPage extends LitElement {
         min-height: 34px;
         font-size: 13px;
       }
-      .lv[aria-pressed='true'] {
+      .lv[aria-pressed='true'],
+      .lv[aria-pressed='true']:hover:not(:disabled) {
         background: var(--text);
         color: var(--bg);
         border-color: var(--text);
+      }
+      .lv[aria-pressed='true']:hover:not(:disabled) {
+        opacity: 0.85;
       }
       .list {
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -103,6 +107,7 @@ export class HsLogsPage extends LitElement {
   declare source: string;
   declare query: string;
   declare live: boolean;
+  declare allRuns: boolean;
   declare loading: boolean;
   declare exhausted: boolean;
   declare error: string;
@@ -113,6 +118,7 @@ export class HsLogsPage extends LitElement {
     source: { state: true },
     query: { state: true },
     live: { state: true },
+    allRuns: { state: true },
     loading: { state: true },
     exhausted: { state: true },
     error: { state: true },
@@ -129,6 +135,7 @@ export class HsLogsPage extends LitElement {
     this.source = '';
     this.query = '';
     this.live = true;
+    this.allRuns = false;
     this.loading = false;
     this.exhausted = false;
     this.error = '';
@@ -165,6 +172,7 @@ export class HsLogsPage extends LitElement {
       const params = new URLSearchParams({ limit: String(PAGE), level: [...this.levels].join(',') });
       if (this.source) params.set('source', this.source);
       if (this.query) params.set('q', this.query);
+      if (this.allRuns) params.set('all', '1');
       const last = this.entries.filter((e) => e.id > 0).at(-1);
       if (!reset && last) params.set('before', String(last.id));
       const r = await store.api<{ entries: LogEntry[]; sources: string[] }>(`logs?${params}`);
@@ -212,10 +220,22 @@ export class HsLogsPage extends LitElement {
         </select>
         <input type="search" placeholder="Search…" aria-label="Search" .value=${this.query} @input=${this.onSearch} />
         <label class="row small"><input type="checkbox" .checked=${this.live} @change=${(e: Event) => (this.live = (e.target as HTMLInputElement).checked)} />Live</label>
+        <label class="row small" title="By default only the logs since Heliostat was last started are shown"
+          ><input
+            type="checkbox"
+            .checked=${this.allRuns}
+            @change=${(e: Event) => {
+              this.allRuns = (e.target as HTMLInputElement).checked;
+              void this.load(true);
+            }}
+          />Earlier runs</label
+        >
       </div>
       ${this.error ? html`<div class="error">${this.error}</div>` : nothing}
       <div class="list" role="log">
-        ${this.entries.length === 0 && !this.loading ? html`<div class="muted">No log entries.</div>` : nothing}
+        ${this.entries.length === 0 && !this.loading
+          ? html`<div class="muted">No log entries${this.allRuns ? '' : ' since the last start'}.</div>`
+          : nothing}
         ${this.entries.map(
           (e) => html`<div class="e">
             <span class="ts">${new Date(e.ts).toLocaleString(undefined, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>

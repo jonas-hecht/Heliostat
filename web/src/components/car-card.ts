@@ -1,5 +1,5 @@
 import { css, html, LitElement, nothing } from 'lit';
-import type { CarDecisionMode, ChargingSettings, Schedule, Settings } from '../../../shared/types.ts';
+import type { CarDecisionMode, CarState, ChargingSettings, Schedule, Settings } from '../../../shared/types.ts';
 import { store } from '../store.ts';
 import { ensureLogin, fmtAgo, fmtKwh, fmtPower, shared, toast } from '../styles.ts';
 
@@ -14,6 +14,12 @@ const MODE_LABEL: Record<CarDecisionMode, string> = {
   'smart-wait': 'Waiting for sun',
   stopped: 'Stopped',
 };
+
+/** The user's own charge limit (not a temporary one raised by a schedule). */
+function normalLimit(car: CarState | undefined): number | null {
+  if (!car) return null;
+  return car.scheduleLimit?.restoreTo ?? car.pendingChargeLimitSoc ?? car.chargeLimitSoc;
+}
 
 export class HsCarCard extends LitElement {
   static styles = [
@@ -30,6 +36,9 @@ export class HsCarCard extends LitElement {
         border-radius: 7px;
         background: var(--chip-bg);
         margin: 12px 0 22px;
+      }
+      .gauge.has-min {
+        margin-top: 26px;
       }
       .gauge .fill {
         position: absolute;
@@ -54,6 +63,13 @@ export class HsCarCard extends LitElement {
       }
       .gauge .mark.min {
         background: var(--text-2);
+      }
+      .gauge .mark.min span {
+        top: auto;
+        bottom: 22px;
+      }
+      .gauge .mark.end span {
+        transform: translateX(calc(-100% + 2px));
       }
       .status {
         border-radius: 10px;
@@ -98,16 +114,6 @@ export class HsCarCard extends LitElement {
         width: auto;
         min-width: 96px;
       }
-      .stepper {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-      }
-      .stepper span {
-        min-width: 52px;
-        text-align: center;
-        font-weight: 600;
-      }
       .sub {
         padding: 0 0 12px 0;
         display: grid;
@@ -136,9 +142,13 @@ export class HsCarCard extends LitElement {
         background: var(--chip-bg);
         color: var(--text-2);
       }
-      .day.on {
+      .day.on,
+      button.day.on:hover:not(:disabled) {
         background: var(--accent);
         color: #fff;
+      }
+      button.day.on:hover:not(:disabled) {
+        filter: brightness(1.08);
       }
       button.day {
         min-height: 32px;
@@ -205,8 +215,14 @@ export class HsCarCard extends LitElement {
     if (!(await ensureLogin())) return;
     this.busy = true;
     try {
-      const r = await store.api<{ applied: boolean; pending: boolean }>('car/charge-limit', { method: 'POST', body: { soc } });
-      toast(r.applied ? `Charge limit set to ${soc} %` : `Car is asleep – limit ${soc} % will be set when it wakes up`);
+      const r = await store.api<{ applied: boolean; pending: boolean; afterSchedule?: boolean }>('car/charge-limit', { method: 'POST', body: { soc } });
+      toast(
+        r.applied
+          ? `Charge limit set to ${soc} %`
+          : r.afterSchedule
+            ? `Charge limit ${soc} % will be set after the schedule`
+            : `Car is asleep – limit ${soc} % will be set when it wakes up`,
+      );
     } catch (err) {
       toast(`Could not set the charge limit: ${(err as Error).message}`, 'error');
     } finally {
@@ -240,7 +256,7 @@ export class HsCarCard extends LitElement {
     const set = (patch: Partial<Schedule>) => (this.editing = { ...s, ...patch });
     const carMax = store.settings?.car.maxAmps ?? 16;
     const carMin = store.settings?.car.minAmps ?? 6;
-    const limit = store.state?.car.chargeLimitSoc;
+    const limit = normalLimit(store.state?.car);
     return html`<div class="editor">
       <div class="days" role="group" aria-label="Weekdays">
         ${DAYS.map((d, i) => {
@@ -273,7 +289,7 @@ export class HsCarCard extends LitElement {
         </label>
       </div>
       ${limit && s.targetSoc > limit
-        ? html`<div class="warnline">The car's charge limit is ${limit} % – it will stop there unless you raise the limit.</div>`
+        ? html`<div class="muted small">The car's charge limit is raised from ${limit} % to ${s.targetSoc} % while this schedule runs, and set back to ${limit} % once the car has stopped charging.</div>`
         : nothing}
       <div class="row">
         <label class="row small"><input type="checkbox" .checked=${s.enabled} @change=${(e: Event) => set({ enabled: (e.target as HTMLInputElement).checked })} />Enabled</label>
@@ -323,6 +339,11 @@ export class HsCarCard extends LitElement {
     </div>`;
   }
 
+  /** Error to show in the status box (proxy/range problems are already shown as a chip). */
+  private errorLine(car: CarState): string | null {
+    return car.lastError && car.proxyReachable && car.inRange !== false ? car.lastError : null;
+  }
+
   render() {
     const s = store.state;
     const settings = store.settings;
@@ -336,7 +357,14 @@ export class HsCarCard extends LitElement {
     }
     const c = settings?.charging;
     const d = s!.carDecision;
-    const limit = car.pendingChargeLimitSoc ?? car.chargeLimitSoc;
+    const limit = normalLimit(car);
+    // where charging stops: a running schedule may have raised the car's limit
+    const stopAt = car.scheduleLimit?.raisedTo ?? limit;
+    const minSoc = c && c.minSoc > 0 ? c.minSoc : null;
+    const limitOptions = [50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100];
+    if (limit !== null && !limitOptions.includes(limit)) limitOptions.push(limit);
+    limitOptions.sort((a, b) => a - b);
+    const showStatus = !(d.mode === 'idle' && car.pluggedIn === false) || this.errorLine(car) !== null;
     const soc = car.soc;
     return html`<div class="card">
       <h2>
@@ -354,16 +382,22 @@ export class HsCarCard extends LitElement {
         <span class="grow"></span>
         <span class="muted small">data ${fmtAgo(car.lastDataUpdate)}</span>
       </div>
-      <div class="gauge" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow=${soc ?? 0} aria-label="Car state of charge">
+      <div class="gauge ${minSoc !== null ? 'has-min' : ''}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow=${soc ?? 0} aria-label="Car state of charge">
         <div class="fill" style="width:${soc ?? 0}%"></div>
-        ${limit !== null ? html`<div class="mark" style="left:${limit}%"><span>limit ${limit} %</span></div>` : nothing}
-        ${c && c.minSoc > 0 ? html`<div class="mark min" style="left:${c.minSoc}%"><span>min ${c.minSoc} %</span></div>` : nothing}
+        ${stopAt !== null
+          ? html`<div class="mark ${stopAt >= 90 ? 'end' : ''}" style="left:${stopAt}%">
+              <span>${car.scheduleLimit ? 'schedule' : 'limit'} ${stopAt} %</span>
+            </div>`
+          : nothing}
+        ${minSoc !== null ? html`<div class="mark min" style="left:${minSoc}%"><span>min ${minSoc} %</span></div>` : nothing}
       </div>
 
-      <div class="status">
-        <strong>${MODE_LABEL[d.mode]}</strong> · <span>${d.reason}</span>
-        ${car.lastError && car.proxyReachable && car.inRange !== false ? html`<div class="warnline">${car.lastError}</div>` : nothing}
-      </div>
+      ${showStatus
+        ? html`<div class="status">
+            <strong>${MODE_LABEL[d.mode]}</strong> · <span>${d.reason}</span>
+            ${this.errorLine(car) !== null ? html`<div class="warnline">${this.errorLine(car)}</div>` : nothing}
+          </div>`
+        : nothing}
 
       ${car.charging
         ? html`<div class="kv">
@@ -423,16 +457,26 @@ export class HsCarCard extends LitElement {
               <div class="label">
                 <div>Charge limit</div>
                 <div class="muted small">
-                  ${car.pendingChargeLimitSoc !== null
-                    ? html`<span class="warnline">${car.pendingChargeLimitSoc} % pending – set when the car wakes up</span>`
-                    : 'Sets the limit in the car itself.'}
+                  ${car.scheduleLimit
+                    ? html`Raised to ${car.scheduleLimit.raisedTo} % for a schedule – back to ${car.scheduleLimit.restoreTo} % afterwards.`
+                    : car.pendingChargeLimitSoc !== null
+                      ? html`<span class="warnline">${car.pendingChargeLimitSoc} % pending – set when the car wakes up</span>`
+                      : 'Sets the limit in the car itself.'}
                 </div>
               </div>
-              <div class="stepper">
-                <button class="icon" aria-label="Lower limit" ?disabled=${this.busy || limit === null || limit <= 50} @click=${() => limit !== null && this.setLimit(Math.max(50, limit - 5))}>−</button>
-                <span class="num">${limit === null ? '–' : `${limit} %`}</span>
-                <button class="icon" aria-label="Raise limit" ?disabled=${this.busy || limit === null || limit >= 100} @click=${() => limit !== null && this.setLimit(Math.min(100, limit + 5))}>+</button>
-              </div>
+              <select
+                aria-label="Charge limit"
+                ?disabled=${this.busy || limit === null}
+                @change=${(e: Event) => {
+                  const el = e.target as HTMLSelectElement;
+                  const want = Number(el.value);
+                  el.value = String(limit); // reflect only after the server confirmed
+                  void this.setLimit(want);
+                }}
+              >
+                ${limit === null ? html`<option selected>–</option>` : nothing}
+                ${limitOptions.map((v) => html`<option .selected=${v === limit} value=${v}>${v} %</option>`)}
+              </select>
             </div>
             ${this.renderSchedules(c)}
           `

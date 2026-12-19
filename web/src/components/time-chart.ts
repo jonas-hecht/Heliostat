@@ -12,6 +12,15 @@ export interface ChartSeries {
 }
 
 /** Time series line chart (uPlot) with crosshair readout, theme-aware colors and responsive width. */
+/** Axis label for a tick (seconds) given the tick spacing (seconds), in the browser's locale. */
+function timeTick(t: number, incr: number): string {
+  const d = new Date(t * 1000);
+  if (incr >= 365 * 86400) return d.toLocaleDateString(undefined, { year: 'numeric' });
+  if (incr >= 28 * 86400) return d.toLocaleDateString(undefined, { month: 'short', year: '2-digit' });
+  if (incr >= 86400 || (d.getHours() === 0 && d.getMinutes() === 0)) return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+}
+
 export class HsTimeChart extends LitElement {
   static styles = [
     shared,
@@ -149,7 +158,8 @@ export class HsTimeChart extends LitElement {
         y: this.yMin !== null || this.yMax !== null ? { range: [this.yMin ?? 0, this.yMax ?? 100] } : { range: (_u, _min, max) => [0, Math.max(1, max * 1.08)] },
       },
       axes: [
-        { ...axis },
+        // uPlot's own time labels are always 12-hour; format with the browser locale instead
+        { ...axis, values: (_u, ticks, _i, _space, incr) => ticks.map((t) => timeTick(t, incr)) },
         { ...axis, size: 48, values: (_u, ticks) => ticks.map((t) => `${t}${unit === '%' ? '%' : ''}`) },
       ],
       series: [

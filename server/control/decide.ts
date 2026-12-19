@@ -42,7 +42,7 @@ export function decide(input: DecideInput): CarDecision {
   }
   if (run && (soc === null || soc < run.targetSoc)) {
     const amps = Math.min(Math.max(run.amps, car.minAmps), car.maxAmps);
-    demands.push({ mode: 'schedule', amps, reason: `Schedule: charging to ${run.targetSoc}% with ${amps} A` });
+    demands.push({ mode: 'schedule', amps, reason: `Charging to ${run.targetSoc}% with ${amps} A` });
   }
   if (charging.smartEnabled && smart.active && smart.amps !== null) {
     demands.push({ mode: 'smart', amps: smart.amps, reason: smart.reason });
