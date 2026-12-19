@@ -1,7 +1,7 @@
 import { css, html, LitElement, nothing } from 'lit';
 import type { EvccImportResult, PlugSettings, Settings } from '../../../shared/types.ts';
 import { store } from '../store.ts';
-import { ensureLogin, fmtAgo, shared, toast } from '../styles.ts';
+import { ensureLogin, fmtAgo, fmtDate, shared, toast } from '../styles.ts';
 
 type Path = (string | number)[];
 
@@ -331,7 +331,7 @@ export class HsSettingsPage extends LitElement {
           ? html`<div class="result">
               Imported ${this.importResult.slotsImported.toLocaleString()} 15-minute slots
               ${this.importResult.from
-                ? `(${new Date(this.importResult.from).toLocaleDateString()} – ${new Date(this.importResult.to!).toLocaleDateString()})`
+                ? `(${fmtDate(this.importResult.from)} – ${fmtDate(this.importResult.to!)})`
                 : ''}${this.importResult.settingsImported ? ' and the settings' : ''}.
               ${this.importResult.warnings.length ? html`<div class="muted small">${this.importResult.warnings.join(' · ')}</div>` : nothing}
             </div>`

@@ -23,7 +23,7 @@ At the moment only the following externals are supported:
   feed-in revenue, car energy, plugs, home battery SoC history, energy per day. Every chart has a table view.
 - **Log viewer** – logs since the last start (earlier runs on request), filter by level/source, full-text search, live tail.
 - **Settings** – prices, devices, timing; **import from evcc** (history + settings).
-- Works on phone and desktop, light/dark mode. Without a server connection the last known data is shown with a warning.
+- Works on phone and desktop; light/dark theme follows the device or is chosen per device in the header. Without a server connection the last known data is shown with a warning.
 - Everybody on the network can read; everything that changes something requires the admin password.
 
 ## Running
@@ -87,16 +87,18 @@ current limit.
 Based on the proxy source and measurements on current Model 3 firmware:
 
 - `body_controller_state` (security controller) works while the car sleeps and neither wakes it nor keeps it awake.
-  Heliostat polls it every 15 s to know *asleep/awake* and whether the **charge port door** is open
-  (it cannot close with a cable inserted → plugged-in hint while asleep).
+  Heliostat polls it every 15 s to know *asleep/awake*. Its charge port state is **not** a plug-in signal: the Model 3
+  reports the port "closed" with the cable inserted. "Plugged in" therefore always comes from the last charge data;
+  plugging in or out wakes the car, so that data is refreshed then.
 - Charge data (`vehicle_data`) is only read when the car is awake **and** needed: right after it woke up or the charge
   port changed, every 30 s while charging, and before acting. Otherwise no reads – the car falls asleep about 1–2 minutes
   after the last read. Regular reads every ≤ 1 min would keep it awake forever.
 - Every command wakes the car, so commands are only sent to an awake car (sleep state re-checked right before a start).
 - The car is **only woken** when
-  1. a schedule starts (once; a second attempt only if the first wake produced no data) – not if the charge port is closed, and
-  2. the solar charging threshold is reached (after the start delay) – only if the car was last seen plugged in, the
-     charge port is still open and the SoC is below the limit; at most once per 15 minutes.
+  1. a schedule starts (once; a second attempt only if the first wake produced no data) – not if the car is already at
+     the target SoC, and
+  2. the solar charging threshold is reached (after the start delay) – only if the car was last seen plugged in and the
+     SoC is below the limit; at most once per 15 minutes.
 
 ### Unreliable devices
 

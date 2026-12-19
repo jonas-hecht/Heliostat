@@ -1,7 +1,7 @@
 import { css, html, LitElement, nothing } from 'lit';
 import type { LogEntry, LogLevel } from '../../../shared/types.ts';
 import { store } from '../store.ts';
-import { shared } from '../styles.ts';
+import { fmtDateTime, shared } from '../styles.ts';
 
 const LEVELS: LogLevel[] = ['debug', 'info', 'warn', 'error'];
 const PAGE = 200;
@@ -238,7 +238,7 @@ export class HsLogsPage extends LitElement {
           : nothing}
         ${this.entries.map(
           (e) => html`<div class="e">
-            <span class="ts">${new Date(e.ts).toLocaleString(undefined, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
+            <span class="ts">${fmtDateTime(e.ts, true)}</span>
             <span class="lvl ${e.level}">${e.level}</span>
             <span class="src">${e.source}</span>
             <span class="msg">${e.message}</span>

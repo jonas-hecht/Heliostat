@@ -145,6 +145,9 @@ export class CarController {
       ...(p?.car ?? {}),
     };
     this.state.configured = this.isConfigured();
+    // Older versions wrongly took a closed charge port as "unplugged": trust the last charge data instead.
+    const cs = this.state.chargingState;
+    if (this.state.pluggedIn === false && cs && !['Disconnected', 'Unknown'].includes(cs)) this.state.pluggedIn = true;
     this.chargePort = p?.chargePort ?? 'unknown';
     this.appStartedCharging = p?.appStartedCharging ?? false;
     this.run = p?.run ?? null;
@@ -338,18 +341,13 @@ export class CarController {
         this.requestRead(0);
         this.requestRead(150_000);
       }
+      // The charge port state is only a hint that something happened (plug-in/out): the Model 3 reports
+      // it "closed" with the cable inserted too, so it never decides whether the car is plugged in.
       if (bcs.chargePort !== prevPort && prevPort !== 'unknown') {
-        this.log.info(`Charge port ${bcs.chargePort}`);
+        this.log.debug(`Charge port ${bcs.chargePort}`);
         this.requestRead(0);
         this.requestRead(30_000);
         this.requestRead(150_000);
-      }
-      if (bcs.chargePort === 'closed' && this.state.pluggedIn) {
-        // The port door cannot close with a cable inserted.
-        this.state.pluggedIn = false;
-        this.state.charging = false;
-        this.state.powerW = 0;
-        this.appStartedCharging = false;
       }
       if (bcs.sleep === 'asleep') {
         this.state.charging = false;
@@ -523,7 +521,6 @@ export class CarController {
 
   private async maybeWake(v: CarVehicle, smart: SmartResult, now: number): Promise<void> {
     if (this.state.sleep !== 'asleep') return; // unknown = unreachable: can't wake anyway
-    const portClosed = this.chargePort === 'closed';
     const belowLimit =
       this.state.soc === null || this.state.chargeLimitSoc === null || this.state.soc < this.state.chargeLimitSoc;
 
@@ -537,9 +534,7 @@ export class CarController {
     ) {
       this.lastScheduleWake = now;
       this.scheduleWakes++;
-      if (portClosed) {
-        this.log.info('Schedule active but charge port is closed (car not plugged in) – not waking the car');
-      } else if (this.state.soc !== null && this.state.soc >= this.run.targetSoc) {
+      if (this.state.soc !== null && this.state.soc >= this.run.targetSoc) {
         this.log.info(`Schedule active but car already at ${this.state.soc}% – not waking the car`);
       } else {
         await this.wake(v, 'schedule started');
@@ -551,7 +546,6 @@ export class CarController {
       this.charging.smartEnabled &&
       smart.active &&
       this.state.pluggedIn === true &&
-      !portClosed &&
       belowLimit &&
       now - this.lastSmartWake >= SMART_WAKE_COOLDOWN_MS
     ) {

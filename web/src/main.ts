@@ -1,6 +1,7 @@
-import { css, html, LitElement, nothing } from 'lit';
+import { css, html, LitElement, nothing, svg } from 'lit';
 import { store } from './store.ts';
-import { ensureLogin, fmtTime, shared } from './styles.ts';
+import { ensureLogin, fmtTime, shared, toast } from './styles.ts';
+import { applyTheme, getTheme, nextTheme, setTheme, type Theme } from './theme.ts';
 import './pages/home-page.ts';
 import './pages/stats-page.ts';
 import './pages/logs-page.ts';
@@ -13,6 +14,15 @@ const ROUTES: { id: Route; label: string; icon: string }[] = [
   { id: 'logs', label: 'Log', icon: 'M5 5h14M5 10h14M5 15h10M5 20h7' },
   { id: 'settings', label: 'Settings', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z' },
 ];
+
+const THEME_LABEL: Record<Theme, string> = { system: 'System', light: 'Light', dark: 'Dark' };
+const THEME_ICON = {
+  system: svg`<circle cx="12" cy="12" r="8" /><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" />`,
+  light: svg`<circle cx="12" cy="12" r="4" /><path
+      d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"
+    />`,
+  dark: svg`<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" />`,
+};
 
 function currentRoute(): Route {
   const r = location.hash.replace(/^#\/?/, '') as Route;
@@ -181,6 +191,23 @@ export class HsApp extends LitElement {
       }
       .session {
         margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      button.theme {
+        padding: 6px 8px;
+        display: inline-flex;
+        align-items: center;
+      }
+      button.theme svg {
+        width: 20px;
+        height: 20px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
       }
     `,
   ];
@@ -188,6 +215,7 @@ export class HsApp extends LitElement {
   declare route: Route;
   declare loginError: string;
   declare toasts: { id: number; message: string; kind: string }[];
+  declare theme: Theme;
   private pendingLogin: ((ok: boolean) => void)[] = [];
   private unsub: (() => void) | null = null;
   private tick: number | null = null;
@@ -196,6 +224,7 @@ export class HsApp extends LitElement {
     route: { state: true },
     loginError: { state: true },
     toasts: { state: true },
+    theme: { state: true },
   };
 
   constructor() {
@@ -203,6 +232,14 @@ export class HsApp extends LitElement {
     this.route = currentRoute();
     this.loginError = '';
     this.toasts = [];
+    this.theme = getTheme();
+    applyTheme(this.theme);
+  }
+
+  private cycleTheme() {
+    this.theme = nextTheme(this.theme);
+    setTheme(this.theme);
+    toast(`Theme: ${THEME_LABEL[this.theme]}${this.theme === 'system' ? ' (follows the device)' : ''}`);
   }
 
   connectedCallback(): void {
@@ -288,6 +325,14 @@ export class HsApp extends LitElement {
           <div class="brand"><img src="./favicon.svg" alt="" />Heliostat</div>
           <nav class="top" aria-label="Main">${this.navLinks()}</nav>
           <div class="session">
+            <button
+              class="icon theme"
+              title="Theme: ${THEME_LABEL[this.theme]} – click to change"
+              aria-label="Theme: ${THEME_LABEL[this.theme]}. Change theme"
+              @click=${() => this.cycleTheme()}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">${THEME_ICON[this.theme]}</svg>
+            </button>
             ${store.session.authenticated
               ? html`<button class="icon" @click=${() => store.logout()} title="Log out">Log out</button>`
               : html`<button class="icon" @click=${() => void ensureLogin()}>Log in</button>`}

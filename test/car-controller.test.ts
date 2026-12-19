@@ -127,14 +127,6 @@ describe('CarController – never wakes the car unnecessarily', () => {
     expect(t.fake.wakingCalls()).toEqual([]);
   });
 
-  it('does not wake for smart charging when the charge port is closed', async () => {
-    const t = setup({ smartEnabled: true, enableDelaySec: 60 });
-    t.fake.port = 'closed';
-    t.setSite({ gridW: -8000, batteryW: 0, batterySoc: 50 });
-    await t.advance(3600_000);
-    expect(t.fake.wakingCalls()).toEqual([]);
-  });
-
   it('does not wake for smart charging when the car is not known to be plugged in', async () => {
     const t = setup({ smartEnabled: true, enableDelaySec: 60 });
     t.setSite({ gridW: -8000, batteryW: 0, batterySoc: 50 });
@@ -177,11 +169,32 @@ describe('CarController – wakes only for schedules and the smart threshold', (
     expect(t.fake.wakingCalls().filter((c) => c === 'wake')).toHaveLength(1);
   });
 
-  it('does not wake for a schedule when the charge port is closed', async () => {
+  it('a closed charge port does not mean unplugged (Model 3 reports it closed with the cable in)', async () => {
     const t = setup({ schedules: [{ id: 's', enabled: true, days: [1, 2, 3, 4, 5, 6, 7], time: '10:30', targetSoc: 70, amps: 10 }] });
+    t.fake.sleep = 'awake';
+    await t.advance(20_000);
+    expect(t.ctl.state.pluggedIn).toBe(true);
     t.fake.port = 'closed';
-    await t.advance(3 * 3600_000);
-    expect(t.fake.wakingCalls()).toEqual([]);
+    t.fake.sleep = 'asleep';
+    await t.advance(5 * 60_000);
+    expect(t.ctl.state.pluggedIn).toBe(true);
+    // the schedule still wakes the car and charges
+    await t.advance(30 * 60_000);
+    expect(t.fake.wakingCalls()).toEqual(['wake', 'amps:10', 'start']);
+  });
+
+  it('repairs a stored "unplugged" that contradicts the stored charge data', () => {
+    const ctl = new CarController({
+      car: carSettings,
+      charging: defaultSettings.charging,
+      log: nullLogger,
+      site: () => ({ site: null }),
+      onChange: () => {},
+      persist: () => {},
+      persisted: { car: { pluggedIn: false, chargingState: 'Complete' }, chargePort: 'closed', appStartedCharging: false, run: null, lastScheduleCheck: 0, lastSmartWake: 0 },
+      factory: () => new FakeCar(),
+    });
+    expect(ctl.state.pluggedIn).toBe(true);
   });
 
   it('wakes a schedule at most twice if the car turns out not to be plugged in', async () => {

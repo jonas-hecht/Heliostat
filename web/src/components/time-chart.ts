@@ -1,7 +1,8 @@
 import { css, html, LitElement, nothing, unsafeCSS, type PropertyValues } from 'lit';
 import uPlot from 'uplot';
 import uplotCss from 'uplot/dist/uPlot.min.css?inline';
-import { shared } from '../styles.ts';
+import { fmtClock, fmtDate, fmtDateTime, shared } from '../styles.ts';
+import { THEME_EVENT } from '../theme.ts';
 
 export interface ChartSeries {
   label: string;
@@ -16,9 +17,9 @@ export interface ChartSeries {
 function timeTick(t: number, incr: number): string {
   const d = new Date(t * 1000);
   if (incr >= 365 * 86400) return d.toLocaleDateString(undefined, { year: 'numeric' });
-  if (incr >= 28 * 86400) return d.toLocaleDateString(undefined, { month: 'short', year: '2-digit' });
-  if (incr >= 86400 || (d.getHours() === 0 && d.getMinutes() === 0)) return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-  return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  if (incr >= 28 * 86400) return d.toLocaleDateString(undefined, { month: '2-digit', year: 'numeric' });
+  if (incr >= 86400 || (d.getHours() === 0 && d.getMinutes() === 0)) return d.toLocaleDateString(undefined, { day: '2-digit', month: '2-digit' });
+  return fmtClock(d.getTime());
 }
 
 export class HsTimeChart extends LitElement {
@@ -103,7 +104,6 @@ export class HsTimeChart extends LitElement {
 
   private plot: uPlot | null = null;
   private ro: ResizeObserver | null = null;
-  private mq = window.matchMedia('(prefers-color-scheme: dark)');
 
   constructor() {
     super();
@@ -119,12 +119,12 @@ export class HsTimeChart extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
-    this.mq.addEventListener('change', this.rebuild);
+    window.addEventListener(THEME_EVENT, this.rebuild);
   }
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
-    this.mq.removeEventListener('change', this.rebuild);
+    window.removeEventListener(THEME_EVENT, this.rebuild);
     this.ro?.disconnect();
     this.plot?.destroy();
     this.plot = null;
@@ -192,8 +192,8 @@ export class HsTimeChart extends LitElement {
     }
     const t = new Date(this.x[idx]);
     const time = this.dateOnly
-      ? t.toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' })
-      : t.toLocaleString(undefined, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      ? fmtDate(t.getTime(), { weekday: true })
+      : fmtDateTime(t.getTime());
     const cs = getComputedStyle(this);
     tip.innerHTML = '';
     const head = document.createElement('div');

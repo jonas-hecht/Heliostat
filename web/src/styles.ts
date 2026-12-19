@@ -207,14 +207,29 @@ export function fmtEur(eur: number | null | undefined): string {
   return eur.toLocaleString(undefined, { style: 'currency', currency: 'EUR' });
 }
 
+// Dates and times: one numeric style everywhere, in the browser's locale (e.g. 19/12/2026 16:05 in en-GB).
+const DATE: Intl.DateTimeFormatOptions = { day: '2-digit', month: '2-digit', year: 'numeric' };
+const CLOCK: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit' };
+
+/** Date, optionally with the short weekday. */
+export function fmtDate(ts: number, opts: { weekday?: boolean } = {}): string {
+  return new Date(ts).toLocaleDateString(undefined, { ...DATE, ...(opts.weekday ? { weekday: 'short' } : {}) });
+}
+
+/** Time of day. */
+export function fmtClock(ts: number, seconds = false): string {
+  return new Date(ts).toLocaleTimeString(undefined, { ...CLOCK, ...(seconds ? { second: '2-digit' } : {}) });
+}
+
+/** Date and time. */
+export function fmtDateTime(ts: number, seconds = false): string {
+  return new Date(ts).toLocaleString(undefined, { ...DATE, ...CLOCK, ...(seconds ? { second: '2-digit' } : {}) });
+}
+
+/** Time only for today, otherwise date and time. */
 export function fmtTime(ts: number | null | undefined): string {
   if (!ts) return '–';
-  const d = new Date(ts);
-  const today = new Date();
-  const sameDay = d.toDateString() === today.toDateString();
-  return sameDay
-    ? d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    : d.toLocaleString(undefined, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return new Date(ts).toDateString() === new Date().toDateString() ? fmtClock(ts, true) : fmtDateTime(ts);
 }
 
 export function fmtAgo(ts: number | null | undefined, now = Date.now()): string {

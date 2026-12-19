@@ -1,7 +1,7 @@
 import { css, html, LitElement, nothing } from 'lit';
 import type { StatsResponse } from '../../../shared/types.ts';
 import { store } from '../store.ts';
-import { fmtEur, fmtKwh, shared } from '../styles.ts';
+import { fmtDate, fmtEur, fmtKwh, shared } from '../styles.ts';
 import '../components/time-chart.ts';
 
 const CACHE_KEY = 'heliostat.stats.v1';
@@ -153,7 +153,6 @@ export class HsStatsPage extends LitElement {
     const selfConsumed = Math.max(0, t.pvKwh - t.gridExportKwh);
     const autarky = t.consumptionKwh > 0 ? Math.max(0, 1 - t.gridImportKwh / t.consumptionKwh) : null;
     const net = t.importCostEur - t.exportRevenueEur;
-    const fmtDate = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
     return html`
       <p class="range">
         Complete timeline${s.from ? html` · ${fmtDate(s.from)} – ${fmtDate(s.to!)} (${days} days)` : ' · no data yet'}
@@ -188,7 +187,7 @@ export class HsStatsPage extends LitElement {
                       .reverse()
                       .map(
                         (i) => html`<tr>
-                          <td>${new Date(s.daily.t[i]).toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' })}</td>
+                          <td>${fmtDate(s.daily.t[i], { weekday: true })}</td>
                           <td>${s.daily.pvKwh[i].toFixed(1)}</td>
                           <td>${s.daily.consumptionKwh[i].toFixed(1)}</td>
                           <td>${s.daily.gridImportKwh[i].toFixed(1)}</td>
@@ -224,7 +223,7 @@ export class HsStatsPage extends LitElement {
                   <tbody>
                     ${this.socDaily(s).map(
                       (d) => html`<tr>
-                        <td>${new Date(d.t).toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' })}</td>
+                        <td>${fmtDate(d.t, { weekday: true })}</td>
                         <td>${Math.round(d.min)} %</td>
                         <td>${Math.round(d.max)} %</td>
                       </tr>`,
