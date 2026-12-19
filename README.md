@@ -1,0 +1,151 @@
+# Heliostat
+
+An opinionated EVCC alternative with a simpler, more cohesive UI and configuration
+
+Notable features that EVCC (comparing with 0.321.0) does not have:
+- setting the charge limit of the car
+- charging schedules (useful for weekly 100% charges for LFP batteries)
+- reading the last known content on the page if the server is offline 
+- control of regular consumers like a Shelly Plug (turn ON when above X home battery SOC)
+
+At the moment only the following externals are supported: 
+- **GoodWe ET hybrid inverter** (GW12K-ET-20 G2) with home battery, via Modbus TCP
+- **Tesla** controlled locally over Bluetooth via [TeslaBleHttpProxy](https://github.com/wimaha/TeslaBleHttpProxy) (≥ 2.5.0)
+- **Shelly plugs** (Plug M Gen3 / Gen2+ RPC, Gen1 Plug S auto-detected), e.g. for a heating rod
+
+> A heliostat is a mirror that follows the sun and directs its light where it is needed.
+
+![Landing Page](/landing-page.png)
+
+## Features
+
+- **Overview** – where the power comes from and where it goes, home battery (SoC, kWh, capacity), car status and
+  charging control, smart plugs, today's totals.
+- **Statistics** – complete timeline: consumption (house/car), self-produced, grid import/export with cost and
+  feed-in revenue, car energy, plugs, home battery SoC history, energy per day. Every chart has a table view.
+- **Log viewer** – filter by level/source, full-text search, live tail.
+- **Settings** – prices, devices, timing; **import from evcc** (history + settings).
+- Works on phone and desktop, light/dark mode. Without a server connection the last known data is shown with a warning.
+- Everybody on the network can read; everything that changes something requires the admin password.
+
+## Running
+
+```bash
+cp .env.example .env          # set HELIOSTAT_ADMIN_PASSWORD
+docker compose up -d --build
+```
+
+Data (SQLite, embedded – no database server needed) lives in `./data`. The container fixes the ownership of that
+directory on start and then runs as the unprivileged `node` user (uid 1000). Then open the UI, log in, and either configure the devices under *Settings* or use
+*Settings → Import from evcc* (URL + evcc password; tick "Settings" to take over devices and prices).
+
+Behind Caddy see [`Caddyfile.example`](Caddyfile.example). The UI uses relative URLs, so it also works below a sub-path.
+
+| Environment     | Default         | Meaning                                              |
+| --------------- | --------------- | ---------------------------------------------------- |
+| `ADMIN_PASSWORD`| –               | Required for changes. Without it Heliostat is read-only. |
+| `DATA_DIR`      | `/data`         | SQLite database location                              |
+| `PORT`          | `8080`          |                                                      |
+| `TZ`            | `Europe/Berlin` | Schedules and daily statistics use local time        |
+| `LOG_LEVEL`     | `info`          | `debug` also stores debug entries in the log viewer  |
+
+### Migrating from evcc
+
+- Only **one** Modbus client should poll the GoodWe WiFi dongle – disable the GoodWe meters in evcc (or stop evcc)
+  before starting Heliostat.
+- The import is idempotent: run it again any time, data recorded by Heliostat itself is never overwritten.
+  CLI alternative: `EVCC_PASSWORD=… npm run import:evcc -- --url http://evcc.local` (server stopped).
+
+## How charging control works
+
+Three independent mechanisms; when several want to charge, the highest current wins.
+
+| Mechanism | When | Current |
+| --- | --- | --- |
+| **Minimum SoC** | car SoC below the minimum, plugged in and **awake** (never wakes the car) | max |
+| **Schedule** | from the start time until the target SoC is reached, the car is unplugged, or 12 h passed | schedule's |
+| **Solar charging** (toggle) | surplus ≥ minimum charging power for the start delay | follows the surplus |
+
+Solar charging details:
+
+- Surplus = car power − grid power − battery power (i.e. what the car could use without grid import).
+- *Home battery charges first below X %*: below that SoC, power flowing into the home battery is not counted as surplus.
+- *Home battery may bridge cloudy phases while above Y %*: once charging, the car keeps charging at minimum current
+  instead of stopping, as long as the home battery is above Y %. Below Y % the normal stop delay applies.
+- Current changes at most every 30 s; start/stop use the configured delays (default 60 s / 180 s).
+- Inverter offline: the current charging continues at minimum current for 5 minutes, then solar charging pauses.
+
+With solar charging **off** and no schedule/min-SoC demand, Heliostat does not interfere (e.g. the car charges on its
+own when plugged in). Charging Heliostat started itself is stopped when the demand ends.
+
+**Charge limit**: the car's own limit is the single source of truth. Changing it in Heliostat changes it in the car –
+immediately if the car is awake, otherwise when it wakes up next (the car is not woken just for that).
+
+### Sleep behaviour (Tesla)
+
+Based on the proxy source and measurements on current Model 3 firmware:
+
+- `body_controller_state` (security controller) works while the car sleeps and neither wakes it nor keeps it awake.
+  Heliostat polls it every 15 s to know *asleep/awake* and whether the **charge port door** is open
+  (it cannot close with a cable inserted → plugged-in hint while asleep).
+- Charge data (`vehicle_data`) is only read when the car is awake **and** needed: right after it woke up or the charge
+  port changed, every 30 s while charging, and before acting. Otherwise no reads – the car falls asleep about 1–2 minutes
+  after the last read. Regular reads every ≤ 1 min would keep it awake forever.
+- Every command wakes the car, so commands are only sent to an awake car (sleep state re-checked right before a start).
+- The car is **only woken** when
+  1. a schedule starts (once; a second attempt only if the first wake produced no data) – not if the charge port is closed, and
+  2. the solar charging threshold is reached (after the start delay) – only if the car was last seen plugged in, the
+     charge port is still open and the SoC is below the limit; at most once per 15 minutes.
+
+### Unreliable devices
+
+- **Inverter**: one persistent Modbus connection, serialized requests, tolerant to the dongle's protocol quirks,
+  exponential back-off up to 60 s. Values older than 20 s count as offline; the UI shows the last values with a warning.
+  Energy for the time the inverter was offline is filled in from its lifetime counters (up to 48 h).
+- **Shelly**: polled every 10 s (30 s while offline). The desired state is re-applied as soon as the plug is back.
+  Plug rule: on while the home battery SoC ≥ threshold, off below it, back on at threshold + 3 % (hysteresis).
+  If the battery SoC is unknown, the plug keeps its current state.
+- **Car/proxy**: BLE errors and "not in range" are detected and backed off (2 min when out of range); all states are logged.
+
+## Development
+
+```bash
+npm install
+npm run dev:server   # API on :8080 (DATA_DIR defaults to ./data)
+npm run dev:web      # Vite on :5173, proxies /api
+npm test             # vitest – all device access is faked, nothing touches real hardware
+npm run typecheck
+```
+
+Stack: Node ≥ 24 (runs the TypeScript server directly, built-in `node:sqlite`), Fastify, Lit, uPlot, Vite, Vitest, zod.
+
+```
+server/
+  devices/    goodwe.ts, modbus.ts, shelly.ts, tesla.ts   – protocol clients
+  control/    smart.ts, schedule.ts, decide.ts            – pure control logic (unit tested)
+  services/   inverter.ts, plugs.ts, car.ts               – polling, state, actions
+  energy/     accumulator.ts, stats.ts                    – 15-minute energy slots, statistics
+  import/     evcc.ts, cli.ts
+  http/       server.ts, auth.ts                          – REST + Server-Sent Events
+shared/types.ts                                           – API types used by server and UI
+web/                                                      – Lit UI
+```
+
+## Security
+
+Heliostat is meant for a **trusted local network** (optionally behind a reverse proxy) – do not expose it to the internet.
+By design everybody who can reach it can read all data (including device addresses and the car's VIN); changes
+require the admin password, which is sent in plain text unless the reverse proxy terminates TLS. The device APIs it
+talks to (Modbus, Shelly, TeslaBleHttpProxy) are unauthenticated as well.
+
+## Known limitations
+
+- The proxy key in use has the *charging manager* role. Starting/stopping and setting the current work with it;
+  whether the car accepts **`set_charge_limit`** with this role is unverified – if not, Heliostat shows the error and
+  an *owner* key has to be enrolled in the proxy.
+- Shelly devices with authentication enabled are not supported yet.
+- No forecasts, no dynamic tariffs (by design for now). Statistics always cover the complete timeline.
+
+## License
+
+[Mozilla Public License 2.0](LICENSE)

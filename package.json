@@ -1,0 +1,36 @@
+{
+  "name": "heliostat",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Heliostat – a small home energy manager: PV, home battery, Tesla (BLE) and smart plugs",
+  "license": "MPL-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node --watch server/main.ts & vite",
+    "dev:server": "node --watch server/main.ts",
+    "dev:web": "vite",
+    "build": "vite build",
+    "start": "node server/main.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "import:evcc": "node server/import/cli.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/static": "^11.0.0",
+    "fastify": "^5.12.10",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "lit": "^3.3.3",
+    "typescript": "^7.1.2",
+    "uplot": "^1.6.32",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

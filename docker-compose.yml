@@ -1,0 +1,17 @@
+services:
+  heliostat:
+    build: .
+    image: heliostat:latest
+    container_name: heliostat
+    restart: unless-stopped
+    environment:
+      # Password for everything that changes something (settings, charging control). Reading is open.
+      ADMIN_PASSWORD: ${HELIOSTAT_ADMIN_PASSWORD:?set HELIOSTAT_ADMIN_PASSWORD in .env}
+      TZ: Europe/Berlin
+      LOG_LEVEL: info
+    volumes:
+      - ./data:/data
+    # Only reachable through the reverse proxy. If Caddy runs in the same compose project / docker network,
+    # use `reverse_proxy heliostat:8080`; otherwise publish the port:
+    ports:
+      - "8080:8080"
