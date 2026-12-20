@@ -96,7 +96,8 @@ export function statistics(db: Db, plugs: PlugSettings[]): StatsResponse {
     from: row.first === null ? null : row.first * 1000,
     to: row.last === null ? null : row.last * 1000 + 900_000,
     totals: toTotals(row),
-    consumers: consumerRows.map((c) => ({ id: c.id, name: names.get(c.id) ?? c.id, kwh: c.kwh })),
+    // only configured plugs: energy of removed plugs stays in the database (and in the totals) but is not listed
+    consumers: consumerRows.filter((c) => names.has(c.id)).map((c) => ({ id: c.id, name: names.get(c.id)!, kwh: c.kwh })),
     daily,
     soc,
   };

@@ -37,6 +37,9 @@ describe('evcc history import', () => {
     expect(s.totals.importCostEur).toBeCloseTo(0.135);
     expect(s.totals.exportRevenueEur).toBeCloseTo(0.0073);
     expect(s.consumers).toEqual([{ id: 'heizstab', name: 'Heizstab', kwh: 0.434 }]);
+    // a consumer that is not configured (removed plug, unmapped evcc consumer) is not listed
+    db.upsertConsumerEnergy(Date.parse(t1) / 1000, 'removed-plug', 1.5, 'live');
+    expect(statistics(db, [{ id: 'heizstab', name: 'Heizstab', host: 'x', enabled: true, minBatterySoc: 0 }]).consumers.map((c) => c.id)).toEqual(['heizstab']);
     expect(s.soc.soc).toEqual([70, 72]);
     expect(s.daily.t).toHaveLength(1);
   });
