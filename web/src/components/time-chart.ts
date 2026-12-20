@@ -80,6 +80,12 @@ export class HsTimeChart extends LitElement {
       .u-legend {
         display: none;
       }
+      .legend .reset {
+        margin-left: auto;
+        min-height: 30px;
+        padding: 2px 10px;
+        font-size: 13px;
+      }
     `,
   ];
 
@@ -91,7 +97,9 @@ export class HsTimeChart extends LitElement {
   declare dateOnly: boolean;
   declare yMin: number | null;
   declare yMax: number | null;
+  declare zoomed: boolean;
   static properties = {
+    zoomed: { state: true },
     x: { attribute: false },
     series: { attribute: false },
     unit: {},
@@ -115,6 +123,7 @@ export class HsTimeChart extends LitElement {
     this.dateOnly = false;
     this.yMin = null;
     this.yMax = null;
+    this.zoomed = false;
   }
 
   connectedCallback(): void {
@@ -174,14 +183,104 @@ export class HsTimeChart extends LitElement {
           spanGaps: false,
         })),
       ],
-      hooks: { setCursor: [(u) => this.showTip(u)] },
+      hooks: {
+        setCursor: [(u) => this.showTip(u)],
+        setScale: [(u, key) => key === 'x' && (this.zoomed = this.isZoomed(u))],
+      },
     };
     const data: uPlot.AlignedData = [this.x.map((t) => t / 1000), ...this.series.map((s) => s.values)];
     this.plot = new uPlot(opts, data, el);
+    this.zoomed = false;
+    this.attachTouch(this.plot);
     this.ro?.disconnect();
     this.ro = new ResizeObserver(() => this.plot?.setSize({ width: Math.max(200, el.clientWidth), height: this.height }));
     this.ro.observe(el);
   };
+
+  /** Full x range of the data (seconds). */
+  private fullRange(): [number, number] {
+    return [this.x[0] / 1000, this.x[this.x.length - 1] / 1000];
+  }
+
+  private isZoomed(u: uPlot): boolean {
+    const [lo, hi] = this.fullRange();
+    const { min, max } = u.scales.x;
+    return min !== undefined && max !== undefined && (min > lo + 1 || max < hi - 1);
+  }
+
+  private resetZoom = () => {
+    const [min, max] = this.fullRange();
+    this.plot?.setScale('x', { min, max });
+  };
+
+  /**
+   * Touch gestures (uPlot itself only zooms with a mouse): pinch to zoom, swipe sideways to move a
+   * zoomed chart, double-tap to reset. Vertical swipes keep scrolling the page.
+   */
+  private attachTouch(u: uPlot) {
+    const over = u.over;
+    over.style.touchAction = 'pan-y';
+    const [lo, hi] = this.fullRange();
+    const step = this.x.length > 1 ? (this.x[1] - this.x[0]) / 1000 : 60;
+    const minRange = Math.min(hi - lo, Math.max(step * 3, 1800));
+    let g: { pinch: boolean; dist: number; x: number; min: number; max: number; moved: boolean } | null = null;
+    let lastTap = 0;
+    const px = (t: Touch) => t.clientX - over.getBoundingClientRect().left;
+    const begin = (e: TouchEvent) => {
+      const min = u.scales.x.min ?? lo;
+      const max = u.scales.x.max ?? hi;
+      if (e.touches.length >= 2) {
+        const a = px(e.touches[0]);
+        const b = px(e.touches[1]);
+        g = { pinch: true, dist: Math.max(10, Math.abs(a - b)), x: (a + b) / 2, min, max, moved: false };
+      } else if (e.touches.length === 1) {
+        g = { pinch: false, dist: 0, x: px(e.touches[0]), min, max, moved: false };
+      }
+    };
+    const show = (min: number, range: number) => {
+      range = Math.min(Math.max(range, minRange), hi - lo);
+      min = Math.min(Math.max(min, lo), hi - range);
+      u.setScale('x', { min, max: min + range });
+    };
+    over.addEventListener('touchstart', begin, { passive: true });
+    over.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!g) return;
+        const w = over.clientWidth || 1;
+        const range = g.max - g.min;
+        if (g.pinch && e.touches.length >= 2) {
+          const a = px(e.touches[0]);
+          const b = px(e.touches[1]);
+          const next = range * (g.dist / Math.max(10, Math.abs(a - b)));
+          // keep the point that was under the fingers' midpoint under it
+          const anchor = g.min + (g.x / w) * range;
+          const clamped = Math.min(Math.max(next, minRange), hi - lo);
+          show(anchor - (((a + b) / 2) / w) * clamped, clamped);
+          g.moved = true;
+        } else if (!g.pinch && e.touches.length === 1) {
+          const dx = px(e.touches[0]) - g.x;
+          if (Math.abs(dx) > 8) g.moved = true;
+          if (this.isZoomed(u)) show(g.min - (dx / w) * range, range);
+        }
+      },
+      { passive: true },
+    );
+    over.addEventListener('touchend', (e) => {
+      if (g && !g.pinch && !g.moved && e.touches.length === 0) {
+        const now = Date.now();
+        if (now - lastTap < 350) {
+          this.resetZoom();
+          lastTap = 0;
+        } else {
+          lastTap = now;
+        }
+      }
+      // a finger left a pinch: continue as a swipe with the remaining one
+      if (e.touches.length > 0) begin(e);
+      else g = null;
+    });
+  }
 
   private showTip(u: uPlot) {
     const tip = this.renderRoot.querySelector('.tip') as HTMLElement;
@@ -226,6 +325,7 @@ export class HsTimeChart extends LitElement {
         ${this.series.length > 1
           ? this.series.map((s) => html`<span><i style="background:var(${s.colorVar})"></i>${s.label}</span>`)
           : nothing}
+        ${this.zoomed ? html`<button class="icon reset" @click=${this.resetZoom}>Reset zoom</button>` : nothing}
       </div>
       <div class="wrap">
         <div class="plot"></div>

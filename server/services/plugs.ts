@@ -1,6 +1,7 @@
 import type { PlugSettings, PlugState } from '../../shared/types.ts';
 import { ShellyPlug, type PlugReading } from '../devices/shelly.ts';
 import { errMsg, type Logger } from '../log.ts';
+import { ConnectionLog } from './connection-log.ts';
 
 /** A plug switched off below its SoC threshold only switches on again this many % above it. */
 export const PLUG_SOC_HYSTERESIS = 3;
@@ -51,6 +52,7 @@ interface PlugEntry {
   state: PlugState;
   timer: NodeJS.Timeout | null;
   offlineSince: number | null;
+  connLog: ConnectionLog;
   lastEnergyKwh: number | null;
   busy: boolean;
 }
@@ -112,8 +114,11 @@ export class PlugService {
       if (existing) {
         existing.settings = p;
         existing.state.name = p.name;
+        existing.connLog.unstable = p.unstableConnection === true;
         continue;
       }
+      const connLog = new ConnectionLog(this.log, p.name);
+      connLog.unstable = p.unstableConnection === true;
       const entry: PlugEntry = {
         settings: p,
         device: this.factory(p),
@@ -130,6 +135,7 @@ export class PlugService {
         },
         timer: null,
         offlineSince: null,
+        connLog,
         lastEnergyKwh: null,
         busy: false,
       };
@@ -155,7 +161,7 @@ export class PlugService {
     try {
       let r = await e.device.read();
       if (e.offlineSince !== null) {
-        this.log.info(`${e.settings.name}: back online`);
+        e.connLog.restored(`${e.settings.name}: back online`);
       } else if (!e.state.online && e.state.lastUpdate === null) {
         this.log.info(`${e.settings.name}: connected (${r.on ? 'on' : 'off'}, ${Math.round(r.powerW)} W)`);
       }
@@ -182,7 +188,9 @@ export class PlugService {
       const msg = errMsg(err);
       if (e.offlineSince === null) {
         e.offlineSince = Date.now();
-        this.log.warn(`${e.settings.name}: offline – ${msg}`);
+        e.connLog.lost(`${e.settings.name}: offline – ${msg}`, e.offlineSince);
+      } else {
+        e.connLog.stillLost();
       }
       e.state = { ...e.state, online: false, powerW: null, lastError: msg, reason: 'Plug not reachable' };
       next = OFFLINE_POLL_MS;

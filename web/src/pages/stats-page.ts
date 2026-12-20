@@ -239,7 +239,7 @@ export class HsStatsPage extends LitElement {
                 .yMin=${0}
                 .yMax=${100}
               ></hs-time-chart>`}
-          <div class="muted small" style="margin-top:6px">Drag across the chart to zoom, double-click to reset.</div>
+          <div class="muted small" style="margin-top:6px">Zoom: drag across the chart (pinch on touch screens), reset with a double-click or double-tap.</div>
         </div>
       </div>
     `;

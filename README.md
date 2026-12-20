@@ -109,6 +109,8 @@ Based on the proxy source and measurements on current Model 3 firmware:
   Plug rule: on while the home battery SoC ≥ threshold, off below it, back on at threshold + 3 % (hysteresis).
   If the battery SoC is unknown, the plug keeps its current state.
 - **Car/proxy**: BLE errors and "not in range" are detected and backed off (2 min when out of range); all states are logged.
+- **Unstable connection** (setting per inverter, car and plug): disconnects and reconnects are logged only as debug
+  messages instead of warning/info. An outage longer than 1 hour is still reported once as a warning.
 
 ## Development
 

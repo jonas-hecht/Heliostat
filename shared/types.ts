@@ -13,6 +13,8 @@ export interface InverterSettings {
   port: number;
   unitId: number;
   pollIntervalSec: number;
+  /** Connection drops often (e.g. flaky WiFi): log disconnects/reconnects only as debug messages. */
+  unstableConnection?: boolean;
 }
 
 export interface BatterySettings {
@@ -32,6 +34,8 @@ export interface CarSettings {
   voltage: number;
   /** Usable battery capacity of the car in kWh (only used for display/estimates). */
   capacityKwh: number;
+  /** Bluetooth connection drops often: log disconnects/reconnects only as debug messages. */
+  unstableConnection?: boolean;
 }
 
 export interface PlugSettings {
@@ -41,6 +45,8 @@ export interface PlugSettings {
   enabled: boolean;
   /** Plug may only be on while the home battery SoC is at least this value. 0 = always on. */
   minBatterySoc: number;
+  /** Connection drops often: log disconnects/reconnects only as debug messages. */
+  unstableConnection?: boolean;
 }
 
 export interface Schedule {

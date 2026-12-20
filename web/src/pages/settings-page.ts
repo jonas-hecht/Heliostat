@@ -27,6 +27,9 @@ export class HsSettingsPage extends LitElement {
         padding: 10px 0;
         border-top: 1px dashed var(--border);
       }
+      .wide {
+        grid-column: 1 / -1;
+      }
       @media (max-width: 640px) {
         .plug {
           grid-template-columns: 1fr 1fr;
@@ -153,6 +156,21 @@ export class HsSettingsPage extends LitElement {
     >`;
   }
 
+  /** "Unstable connection" checkbox (spans the whole row of a fields grid). */
+  private unstable(path: Path) {
+    let v: unknown = this.current;
+    for (const k of path) v = (v as Record<string | number, unknown>)[k];
+    return html`<label class="row small wide" title="For devices whose connection drops often, e.g. on weak WiFi">
+      <input
+        type="checkbox"
+        .checked=${v === true}
+        ?disabled=${!store.session.authenticated}
+        @change=${(e: Event) => this.set(path, (e.target as HTMLInputElement).checked)}
+      />
+      <span>Unstable connection <span class="muted">– log disconnects only as debug messages (warns after 1 h offline)</span></span>
+    </label>`;
+  }
+
   private async save() {
     if (!this.draft || !(await ensureLogin())) return;
     this.saving = true;
@@ -222,6 +240,7 @@ export class HsSettingsPage extends LitElement {
         <label class="row small"><input type="checkbox" .checked=${p.enabled} ?disabled=${locked} @change=${(e: Event) => this.set(['plugs', i, 'enabled'], (e.target as HTMLInputElement).checked)} />active</label>
         <button class="icon danger" ?disabled=${locked} @click=${() => this.removePlug(i)} aria-label="Remove plug">✕</button>
       </div>
+      ${this.unstable(['plugs', i, 'unstableConnection'])}
       ${st
         ? html`<div class="muted small" style="grid-column:1/-1">
             ${st.online ? `online · ${st.on ? 'on' : 'off'}` : `offline (last seen ${fmtAgo(st.lastUpdate)})${st.lastError ? ` – ${st.lastError}` : ''}`}
@@ -264,6 +283,7 @@ export class HsSettingsPage extends LitElement {
           ${this.num(['inverter', 'unitId'], 'Modbus unit id', { hint: 'GoodWe default: 247' })}
           ${this.num(['inverter', 'pollIntervalSec'], 'Poll interval (s)', { min: 1, max: 60 })}
           ${this.num(['battery', 'capacityKwh'], 'Home battery capacity (kWh)', { step: 0.1, min: 0 })}
+          ${this.unstable(['inverter', 'unstableConnection'])}
         </div>
       </div>
 
@@ -285,6 +305,7 @@ export class HsSettingsPage extends LitElement {
           ${this.num(['car', 'maxAmps'], 'Max. current (A)', { min: 1, max: 48 })}
           ${this.num(['car', 'phases'], 'Phases', { min: 1, max: 3 })} ${this.num(['car', 'voltage'], 'Voltage (V)')}
           ${this.num(['car', 'capacityKwh'], 'Battery capacity (kWh)', { step: 0.1 })}
+          ${this.unstable(['car', 'unstableConnection'])}
         </div>
       </div>
 

@@ -5,6 +5,7 @@ import { computeSurplus, SmartCharger, type SiteSnapshot, type SmartResult } fro
 import type { BodyControllerState, ChargeState, ClosureState } from '../devices/tesla.ts';
 import { TeslaBleProxy, TeslaError } from '../devices/tesla.ts';
 import { errMsg, type Logger } from '../log.ts';
+import { ConnectionLog } from './connection-log.ts';
 
 /**
  * Car controller. Polling policy (see README "Sleep behaviour"):
@@ -96,6 +97,9 @@ export class CarController {
   private stopped = true;
 
   private readonly log: Logger;
+  private readonly connLog: ConnectionLog;
+  /** The car has been reached via BLE at least once since start. */
+  private bleSeen = false;
   private readonly siteInfo: () => SiteInfo;
   private readonly onChange: () => void;
   private readonly persist: (p: CarPersisted) => void;
@@ -116,6 +120,8 @@ export class CarController {
     this.carSettings = opts.car;
     this.charging = opts.charging;
     this.log = opts.log;
+    this.connLog = new ConnectionLog(opts.log, 'Car (BLE)');
+    this.connLog.unstable = opts.car.unstableConnection === true;
     this.siteInfo = opts.site;
     this.onChange = opts.onChange;
     this.persist = opts.persist;
@@ -183,6 +189,7 @@ export class CarController {
     }
     this.carSettings = car;
     this.charging = charging;
+    this.connLog.unstable = car.unstableConnection === true;
     if (this.run && !charging.schedules.some((s) => s.id === this.run!.scheduleId && s.enabled)) {
       this.endRun('schedule-removed');
     }
@@ -324,7 +331,11 @@ export class CarController {
       const bcs = await v.bodyControllerState();
       const prevSleep = this.state.sleep;
       const prevPort = this.chargePort;
-      if (!this.state.proxyReachable || this.state.inRange === false) this.log.info('Car reachable via BLE');
+      if (!this.state.proxyReachable || this.state.inRange === false) {
+        if (this.bleSeen) this.connLog.restored('Car reachable via BLE again');
+        else this.log.info('Car reachable via BLE');
+      }
+      this.bleSeen = true;
       this.state.proxyReachable = true;
       this.state.inRange = true;
       this.state.lastSleepCheck = now;
@@ -360,11 +371,13 @@ export class CarController {
       const kind = err instanceof TeslaError ? err.kind : 'proxy';
       const outOfRange = /not in range|deadline exceeded|failed to scan/i.test(msg);
       if (kind === 'unreachable' && !(err instanceof TeslaError && /proxy not reachable/.test(err.message))) {
-        if (this.state.inRange !== false) this.log.warn(`Car not reachable via BLE: ${msg}`);
+        if (this.state.inRange !== false) this.connLog.lost(`Car not reachable via BLE: ${msg}`, now);
+        else this.connLog.stillLost(now);
         this.state.inRange = false;
         this.state.proxyReachable = true;
       } else {
-        if (this.state.proxyReachable) this.log.warn(`BLE proxy error: ${msg}`);
+        if (this.state.proxyReachable) this.connLog.lost(`BLE proxy error: ${msg}`, now);
+        else this.connLog.stillLost(now);
         this.state.proxyReachable = !(err instanceof TeslaError && err.message.includes('proxy not reachable'));
       }
       this.state.sleep = 'unknown';

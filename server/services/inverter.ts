@@ -1,6 +1,7 @@
 import type { InverterSettings, InverterState } from '../../shared/types.ts';
 import { GoodweInverter, type InverterReading } from '../devices/goodwe.ts';
 import { errMsg, type Logger } from '../log.ts';
+import { ConnectionLog } from './connection-log.ts';
 
 /** Data older than this is considered stale (inverter offline). */
 export const INVERTER_STALE_MS = 20_000;
@@ -38,6 +39,7 @@ export class InverterService {
   private readonly onReading: (r: InverterReading) => void;
   private readonly onChange: () => void;
   private readonly factory: (s: InverterSettings) => InverterDevice;
+  private readonly connLog: ConnectionLog;
 
   constructor(opts: {
     settings: InverterSettings;
@@ -51,6 +53,8 @@ export class InverterService {
     this.onReading = opts.onReading;
     this.onChange = opts.onChange;
     this.factory = opts.factory ?? ((s) => new GoodweInverter(s.host, s.port, s.unitId));
+    this.connLog = new ConnectionLog(opts.log, 'Inverter');
+    this.connLog.unstable = opts.settings.unstableConnection === true;
   }
 
   start(): void {
@@ -76,6 +80,7 @@ export class InverterService {
     const changed =
       settings.host !== this.settings.host || settings.port !== this.settings.port || settings.unitId !== this.settings.unitId;
     this.settings = settings;
+    this.connLog.unstable = settings.unstableConnection === true;
     if (changed) {
       this.log.info(`Inverter settings changed – reconnecting to ${settings.host}:${settings.port}`);
       this.stop();
@@ -114,7 +119,8 @@ export class InverterService {
       this.failures = 0;
       if (this.offlineSince !== null || !this.state.online) {
         const mins = this.offlineSince ? Math.round((Date.now() - this.offlineSince) / 60_000) : 0;
-        this.log.info(this.offlineSince ? `Inverter back online (was offline ~${mins} min)` : 'Inverter online');
+        if (this.offlineSince) this.connLog.restored(`Inverter back online (was offline ~${mins} min)`);
+        else this.log.info('Inverter online');
       }
       this.offlineSince = null;
       this.lastReading = r;
@@ -139,8 +145,10 @@ export class InverterService {
       const stale = last === null || Date.now() - last >= INVERTER_STALE_MS;
       if (stale && this.offlineSince === null) {
         this.offlineSince = last ?? Date.now();
-        this.log.warn(`Inverter offline: ${msg}`);
-      } else if (!stale) {
+        this.connLog.lost(`Inverter offline: ${msg}`, this.offlineSince);
+      } else if (stale) {
+        this.connLog.stillLost();
+      } else {
         this.log.debug(`Inverter read failed (${this.failures}x): ${msg}`);
       }
       this.state = { ...this.state, online: !stale, lastError: msg };

@@ -160,11 +160,11 @@ export class HsHomePage extends LitElement {
     return html`<div class="grid">
       <div class="col">
         <hs-power-flow .state=${store.state}></hs-power-flow>
-        ${this.renderBattery()} ${this.renderToday()}
+        ${this.renderBattery()} ${this.renderPlugs()}
       </div>
       <div class="col">
         <hs-car-card></hs-car-card>
-        ${this.renderPlugs()}
+        ${this.renderToday()}
       </div>
     </div>`;
   }

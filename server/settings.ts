@@ -29,6 +29,7 @@ export const plugSchema = z.object({
   host: z.string().max(255),
   enabled: z.boolean(),
   minBatterySoc: soc,
+  unstableConnection: z.boolean().optional(),
 });
 
 export const settingsSchema = z
@@ -43,6 +44,7 @@ export const settingsSchema = z
       port: z.number().int().min(1).max(65535),
       unitId: z.number().int().min(0).max(255),
       pollIntervalSec: z.number().min(1).max(60),
+      unstableConnection: z.boolean().optional(),
     }),
     car: z.object({
       enabled: z.boolean(),
@@ -54,6 +56,7 @@ export const settingsSchema = z
       phases: z.number().int().min(1).max(3),
       voltage: z.number().min(100).max(400),
       capacityKwh: z.number().min(1).max(250),
+      unstableConnection: z.boolean().optional(),
     }),
     plugs: z.array(plugSchema).max(20),
     charging: chargingSchema,
