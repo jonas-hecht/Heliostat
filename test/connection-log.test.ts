@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { InverterReading } from '../server/devices/goodwe.ts';
 import { nullLogger, type Logger } from '../server/log.ts';
 import { ConnectionLog, LONG_OUTAGE_MS } from '../server/services/connection-log.ts';
-import { InverterService } from '../server/services/inverter.ts';
+import { InverterService, staleAfterMs } from '../server/services/inverter.ts';
 import { defaultSettings } from '../server/settings.ts';
 
 function recorder() {
@@ -79,3 +79,67 @@ describe('InverterService with an unstable connection', () => {
     expect(lines.some((l) => l.startsWith('debug Inverter back online'))).toBe(true);
   });
 });
+
+describe('debug log entries', () => {
+  it('are stored and streamed to the log viewer whatever the console log level is', async () => {
+    const { Db } = await import('../server/db.ts');
+    const { LogSink } = await import('../server/log.ts');
+    const db = new Db(':memory:');
+    const sink = new LogSink({ level: 'info', dbLevel: 'debug', quiet: true });
+    sink.attachDb(db);
+    const streamed: string[] = [];
+    sink.onEntry((e) => void streamed.push(e.message));
+    sink.logger('inverter').debug('Inverter offline: timed out');
+    expect(db.queryLogs({ levels: ['debug'], limit: 10 }).map((e) => e.message)).toEqual(['Inverter offline: timed out']);
+    expect(streamed).toEqual(['Inverter offline: timed out']);
+  });
+
+  it('expire after the shorter debug retention, other levels stay', async () => {
+    const { Db } = await import('../server/db.ts');
+    const db = new Db(':memory:');
+    const now = Date.now();
+    db.insertLog(now - 8 * 86400_000, 'debug', 'inverter', 'old debug');
+    db.insertLog(now - 8 * 86400_000, 'info', 'inverter', 'old info');
+    db.insertLog(now - 1 * 86400_000, 'debug', 'inverter', 'recent debug');
+    db.pruneLogs(now - 60 * 86400_000, 100_000, now - 7 * 86400_000);
+    expect(db.queryLogs({ limit: 10 }).map((e) => e.message).sort()).toEqual(['old info', 'recent debug']);
+  });
+});
+
+describe('inverter staleness', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('scales with the poll interval', () => {
+    expect(staleAfterMs(5)).toBe(20_000);
+    expect(staleAfterMs(45)).toBe(95_000);
+  });
+
+  it('keeps data of a slowly polled (fake) inverter fresh between polls and tolerates one failed read', async () => {
+    vi.useFakeTimers();
+    const { lines, log } = recorder();
+    let failing = false;
+    const svc = new InverterService({
+      settings: { ...defaultSettings.inverter, host: 'fake', pollIntervalSec: 45 },
+      log,
+      onReading: () => {},
+      onChange: () => {},
+      factory: () => ({
+        close() {},
+        read: async () => {
+          if (failing) throw new Error('timed out');
+          return { ts: Date.now(), pvW: 1000, gridW: 0, batteryW: 0, batterySoc: 50, counters: null } as unknown as InverterReading;
+        },
+      }),
+    });
+    svc.start();
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(40_000); // just before the next poll
+    expect(svc.fresh()).not.toBeNull();
+    failing = true;
+    await vi.advanceTimersByTimeAsync(10_000); // one failed read at 45 s
+    expect(svc.state.online).toBe(true);
+    expect(lines.some((l) => l.includes('Inverter offline'))).toBe(false);
+    svc.stop();
+  });
+});
+

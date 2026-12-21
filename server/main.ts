@@ -16,7 +16,8 @@ const host = env.HOST ?? '0.0.0.0';
 const level = (env.LOG_LEVEL ?? 'info') as LogLevel;
 const staticDir = env.STATIC_DIR ?? join(root, 'dist', 'web');
 
-const sink = new LogSink({ level, dbLevel: level === 'debug' ? 'debug' : 'info' });
+// LOG_LEVEL only affects the console; the log viewer always gets every level (debug is kept 7 days)
+const sink = new LogSink({ level, dbLevel: 'debug' });
 const log = sink.logger('main');
 let db: Db;
 try {

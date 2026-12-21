@@ -221,8 +221,9 @@ export class Db {
     );
   }
 
-  pruneLogs(olderThanTs: number, maxRows: number): void {
+  pruneLogs(olderThanTs: number, maxRows: number, debugOlderThanTs = olderThanTs): void {
     this.sql.prepare('DELETE FROM logs WHERE ts < ?').run(olderThanTs);
+    this.sql.prepare("DELETE FROM logs WHERE level = 'debug' AND ts < ?").run(debugOlderThanTs);
     this.sql.prepare('DELETE FROM logs WHERE id <= (SELECT id FROM logs ORDER BY id DESC LIMIT 1 OFFSET ?)').run(maxRows);
   }
 

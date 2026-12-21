@@ -11,6 +11,8 @@ import { settingsSchema, withDefaults } from './settings.ts';
 const FLUSH_MS = 15_000;
 const BROADCAST_MIN_INTERVAL_MS = 1000;
 const LOG_RETENTION_DAYS = 60;
+/** Debug entries are always stored (for the log viewer) but kept shorter. */
+const DEBUG_LOG_RETENTION_DAYS = 7;
 const LOG_MAX_ROWS = 200_000;
 
 export interface AppOptions {
@@ -223,7 +225,7 @@ export class App {
 
   private housekeeping(): void {
     try {
-      this.db.pruneLogs(Date.now() - LOG_RETENTION_DAYS * 86400_000, LOG_MAX_ROWS);
+      this.db.pruneLogs(Date.now() - LOG_RETENTION_DAYS * 86400_000, LOG_MAX_ROWS, Date.now() - DEBUG_LOG_RETENTION_DAYS * 86400_000);
       this.db.pruneSessions(Date.now() - 400 * 86400_000);
     } catch (err) {
       this.log.error('Housekeeping failed', err);

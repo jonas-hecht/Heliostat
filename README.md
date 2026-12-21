@@ -43,7 +43,7 @@ directory on start and then runs as the unprivileged `node` user (uid 1000). The
 | `DATA_DIR`      | `/data`         | SQLite database location                              |
 | `PORT`          | `8080`          |                                                      |
 | `TZ`            | `Europe/Berlin` | Schedules and daily statistics use local time        |
-| `LOG_LEVEL`     | `info`          | `debug` also stores debug entries in the log viewer  |
+| `LOG_LEVEL`     | `info`          | Console output only; the log viewer always has all levels (debug kept 7 days) |
 
 ### Migrating from evcc
 
@@ -103,7 +103,7 @@ Based on the proxy source and measurements on current Model 3 firmware:
 ### Unreliable devices
 
 - **Inverter**: one persistent Modbus connection, serialized requests, tolerant to the dongle's protocol quirks,
-  exponential back-off up to 60 s. Values older than 20 s count as offline; the UI shows the last values with a warning.
+  exponential back-off up to 60 s. Values older than 20 s (or two poll intervals + 5 s, if longer) count as offline; the UI shows the last values with a warning.
   Energy for the time the inverter was offline is filled in from its lifetime counters (up to 48 h).
 - **Shelly**: polled every 10 s (30 s while offline). The desired state is re-applied as soon as the plug is back.
   Plug rule: on while the home battery SoC ≥ threshold, off below it, back on at threshold + 3 % (hysteresis).

@@ -3,8 +3,13 @@ import { GoodweInverter, type InverterReading } from '../devices/goodwe.ts';
 import { errMsg, type Logger } from '../log.ts';
 import { ConnectionLog } from './connection-log.ts';
 
-/** Data older than this is considered stale (inverter offline). */
+/** Data older than this is considered stale (inverter offline) – at least; see staleAfterMs(). */
 export const INVERTER_STALE_MS = 20_000;
+
+/** Stale threshold for a poll interval: one missed reading is tolerated. */
+export function staleAfterMs(pollIntervalSec: number): number {
+  return Math.max(INVERTER_STALE_MS, pollIntervalSec * 2000 + 5000);
+}
 
 export interface InverterDevice {
   read(): Promise<InverterReading>;
@@ -92,7 +97,7 @@ export class InverterService {
   /** Fresh site data, or null when the inverter is offline/stale. */
   fresh(now = Date.now()): InverterReading | null {
     const r = this.lastReading;
-    return r && now - r.ts < INVERTER_STALE_MS ? r : null;
+    return r && now - r.ts < staleAfterMs(this.settings.pollIntervalSec) ? r : null;
   }
 
   private async identify(): Promise<void> {
@@ -142,7 +147,7 @@ export class InverterService {
       this.failures++;
       const msg = errMsg(err);
       const last = this.state.lastUpdate;
-      const stale = last === null || Date.now() - last >= INVERTER_STALE_MS;
+      const stale = last === null || Date.now() - last >= staleAfterMs(this.settings.pollIntervalSec);
       if (stale && this.offlineSince === null) {
         this.offlineSince = last ?? Date.now();
         this.connLog.lost(`Inverter offline: ${msg}`, this.offlineSince);
