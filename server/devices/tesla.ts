@@ -173,7 +173,12 @@ export function parseChargeState(cs: Record<string, unknown>): ChargeState {
   const str = (k: string) => (typeof cs[k] === 'string' ? (cs[k] as string) : '');
   const chargingState = str('charging_state');
   const charging = chargingState === 'Charging' || chargingState === 'Starting';
-  const pluggedIn = !['Disconnected', '', 'Unknown'].includes(chargingState) || str('charge_port_latch') === 'Engaged';
+  // charge_port_latch is no plug-in signal: the Model 3 reports it "Engaged" with the port closed and no cable.
+  // Without a usable charging state, go by the cable type ("<nil>" = none).
+  const cable = str('conn_charge_cable');
+  const pluggedIn = ['', 'Unknown'].includes(chargingState)
+    ? cable !== '' && !cable.startsWith('<')
+    : chargingState !== 'Disconnected';
   // Tesla reports 2 phases while charging on 3 phases (known quirk, also handled in evcc).
   let phases = num('charger_phases');
   if (phases === 2) phases = 3;
@@ -196,6 +201,6 @@ export function parseChargeState(cs: Record<string, unknown>): ChargeState {
     powerW,
     energyAddedKwh: num('charge_energy_added'),
     chargePortLatch: str('charge_port_latch'),
-    cable: str('conn_charge_cable'),
+    cable,
   };
 }

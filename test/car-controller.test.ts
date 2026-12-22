@@ -183,7 +183,10 @@ describe('CarController – wakes only for schedules and the smart threshold', (
     expect(t.fake.wakingCalls()).toEqual(['wake', 'amps:10', 'start']);
   });
 
-  it('repairs a stored "unplugged" that contradicts the stored charge data', () => {
+  it.each([
+    { pluggedIn: false, chargingState: 'Complete', expected: true },
+    { pluggedIn: true, chargingState: 'Disconnected', expected: false },
+  ])('repairs a stored pluggedIn=$pluggedIn that contradicts the stored state $chargingState', ({ pluggedIn, chargingState, expected }) => {
     const ctl = new CarController({
       car: carSettings,
       charging: defaultSettings.charging,
@@ -191,10 +194,10 @@ describe('CarController – wakes only for schedules and the smart threshold', (
       site: () => ({ site: null }),
       onChange: () => {},
       persist: () => {},
-      persisted: { car: { pluggedIn: false, chargingState: 'Complete' }, chargePort: 'closed', appStartedCharging: false, run: null, lastScheduleCheck: 0, lastSmartWake: 0 },
+      persisted: { car: { pluggedIn, chargingState }, chargePort: 'closed', appStartedCharging: false, run: null, lastScheduleCheck: 0, lastSmartWake: 0 },
       factory: () => new FakeCar(),
     });
-    expect(ctl.state.pluggedIn).toBe(true);
+    expect(ctl.state.pluggedIn).toBe(expected);
   });
 
   it('wakes a schedule at most twice if the car turns out not to be plugged in', async () => {

@@ -88,7 +88,8 @@ Based on the proxy source and measurements on current Model 3 firmware:
 
 - `body_controller_state` (security controller) works while the car sleeps and neither wakes it nor keeps it awake.
   Heliostat polls it every 15 s to know *asleep/awake*. Its charge port state is **not** a plug-in signal: the Model 3
-  reports the port "closed" with the cable inserted. "Plugged in" therefore always comes from the last charge data;
+  reports the port "closed" with the cable inserted. Neither is the charge port latch ("Engaged" without a cable).
+  "Plugged in" therefore always comes from the charging state in the last charge data;
   plugging in or out wakes the car, so that data is refreshed then.
 - Charge data (`vehicle_data`) is only read when the car is awake **and** needed: right after it woke up or the charge
   port changed, every 30 s while charging, and before acting. Otherwise no reads – the car falls asleep about 1–2 minutes

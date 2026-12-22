@@ -151,9 +151,9 @@ export class CarController {
       ...(p?.car ?? {}),
     };
     this.state.configured = this.isConfigured();
-    // Older versions wrongly took a closed charge port as "unplugged": trust the last charge data instead.
+    // Older versions wrongly derived "plugged in" from the charge port door or latch: trust the last charging state instead.
     const cs = this.state.chargingState;
-    if (this.state.pluggedIn === false && cs && !['Disconnected', 'Unknown'].includes(cs)) this.state.pluggedIn = true;
+    if (this.state.pluggedIn !== null && cs && cs !== 'Unknown') this.state.pluggedIn = cs !== 'Disconnected';
     this.chargePort = p?.chargePort ?? 'unknown';
     this.appStartedCharging = p?.appStartedCharging ?? false;
     this.run = p?.run ?? null;

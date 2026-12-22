@@ -116,7 +116,16 @@ describe('Tesla BLE proxy client', () => {
 
   it('treats Disconnected as unplugged and Complete as plugged', () => {
     expect(parseChargeState({ charging_state: 'Disconnected' }).pluggedIn).toBe(false);
+    // real Model 3 data without a cable: the latch is "Engaged" nevertheless
+    expect(
+      parseChargeState({ charging_state: 'Disconnected', charge_port_door_open: false, charge_port_latch: 'Engaged', conn_charge_cable: '<nil>' }).pluggedIn,
+    ).toBe(false);
     expect(parseChargeState({ charging_state: 'Complete', charge_port_latch: 'Engaged' })).toMatchObject({ pluggedIn: true, charging: false });
+  });
+
+  it('goes by the cable when the charging state is unknown', () => {
+    expect(parseChargeState({ charging_state: 'Unknown', charge_port_latch: 'Engaged', conn_charge_cable: '<nil>' }).pluggedIn).toBe(false);
+    expect(parseChargeState({ charging_state: 'Unknown', charge_port_latch: 'Engaged', conn_charge_cable: 'IEC' }).pluggedIn).toBe(true);
   });
 
   it('classifies proxy errors', () => {
