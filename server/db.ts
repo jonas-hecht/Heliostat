@@ -67,6 +67,20 @@ const MIGRATIONS: string[] = [
     last_used INTEGER NOT NULL
   );
   `,
+  // 2: devices that receive push notifications (removed in 3)
+  `
+  CREATE TABLE push_subscriptions (
+    endpoint TEXT PRIMARY KEY,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created INTEGER NOT NULL
+  );
+  `,
+  // 3: notifications are sent via ntfy instead of Web Push
+  `
+  DROP TABLE push_subscriptions;
+  DELETE FROM kv WHERE key = 'push.vapid';
+  `,
 ];
 
 export class Db {

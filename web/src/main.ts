@@ -204,6 +204,7 @@ export class HsApp extends LitElement {
   declare theme: Theme;
   private pendingLogin: ((ok: boolean) => void)[] = [];
   private unsub: (() => void) | null = null;
+  private unsubNotifications: (() => void) | null = null;
   private tick: number | null = null;
 
   static properties = {
@@ -234,6 +235,10 @@ export class HsApp extends LitElement {
     window.addEventListener('hs-login-request', this.onLoginRequest as EventListener);
     window.addEventListener('hs-toast', this.onToast as EventListener);
     this.unsub = store.subscribe(() => this.requestUpdate());
+    // failed commands are also shown on open pages, independent of ntfy
+    this.unsubNotifications = store.onNotification((n) => {
+      if (n.type === 'command-failed') toast(n.body, 'error');
+    });
     // re-render once per 10 s for "x min ago" texts
     this.tick = window.setInterval(() => this.requestUpdate(), 10_000);
     store.start();
@@ -245,6 +250,7 @@ export class HsApp extends LitElement {
     window.removeEventListener('hs-login-request', this.onLoginRequest as EventListener);
     window.removeEventListener('hs-toast', this.onToast as EventListener);
     this.unsub?.();
+    this.unsubNotifications?.();
     if (this.tick) clearInterval(this.tick);
   }
 

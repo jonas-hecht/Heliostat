@@ -8,6 +8,8 @@ export interface ScheduleRun {
   amps: number;
   /** Set once the car was seen plugged in during the run. */
   sawPluggedIn: boolean;
+  /** Set once the SoC was seen below the target, i.e. reaching it is news. */
+  sawBelowTarget?: boolean;
   /** Raising the car's charge limit to the target failed (e.g. key without permission) – don't retry. */
   limitFailed?: boolean;
 }

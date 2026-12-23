@@ -79,6 +79,12 @@ export interface ChargingSettings {
   schedules: Schedule[];
 }
 
+export interface NotificationSettings {
+  /** Address of the ntfy server as seen from Heliostat, e.g. http://ntfy. Empty = no notifications. */
+  ntfyUrl: string;
+  topic: string;
+}
+
 export interface Settings {
   prices: PriceSettings;
   battery: BatterySettings;
@@ -86,6 +92,7 @@ export interface Settings {
   car: CarSettings;
   plugs: PlugSettings[];
   charging: ChargingSettings;
+  notifications: NotificationSettings;
 }
 
 // ---------------------------------------------------------------- live state
@@ -123,7 +130,7 @@ export interface CarState {
    * Set while a schedule has raised the car's charge limit to its target SoC: the limit set in the
    * car (raisedTo) and the user's normal limit that is restored after the schedule (restoreTo).
    */
-  scheduleLimit: { raisedTo: number; restoreTo: number } | null;
+  scheduleLimit: { raisedTo: number; restoreTo: number; /** restoreTo was chosen in Heliostat meanwhile */ requested?: boolean } | null;
   requestedAmps: number | null;
   actualAmps: number | null;
   powerW: number | null;
@@ -212,6 +219,17 @@ export interface StatsResponse {
     /** When the car was last charged to 100 % (ms). */
     lastFullChargeAt: number | null;
   };
+}
+
+// ---------------------------------------------------------------- notifications
+
+export type NotificationType = 'schedule-started' | 'target-reached' | 'command-failed';
+
+/** Sent to the ntfy server and as `notification` event to open pages. */
+export interface AppNotification {
+  type: NotificationType;
+  title: string;
+  body: string;
 }
 
 export interface ChargeLimitResult {

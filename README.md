@@ -22,6 +22,7 @@ At the moment only the following externals are supported:
 - **Statistics** – complete timeline: consumption (house/car), self-produced, grid import/export with cost and
   feed-in revenue, car energy, average car SoC, last 100 % charge of the car (useful for LFP batteries), plugs, home
   battery SoC history, energy per day. Every chart has a table view.
+- **Notifications** on the phone via a self-hosted [ntfy](https://ntfy.sh) – schedule started, charging target reached, command not accepted by the car.
 - **Log viewer** – logs since the last start (earlier runs on request), filter by level/source, full-text search, live tail.
 - **Settings** – prices, devices, timing; **import from evcc** (history + settings).
 - Works on phone and desktop; light/dark theme follows the device or is chosen per device in the header. Without a server connection the last known data is shown with a warning.
@@ -118,6 +119,33 @@ Based on the proxy source and measurements on current Model 3 firmware:
 - **Unstable connection** (setting per inverter, car and plug): disconnects and reconnects are logged only as debug
   messages instead of warning/info. An outage longer than 1 hour is still reported once as a warning.
 
+## Notifications
+
+Heliostat sends a message to an [ntfy](https://ntfy.sh) server when a schedule starts, when the charging target is
+reached, and when the car does not accept a command sent from Heliostat. The ntfy app shows them on the phone. With an
+own server and an Android phone, no internet service is involved; the phone has to be able to reach the server.
+
+```yaml
+services:
+  ntfy:
+    image: binwiederhier/ntfy:v2.39.0
+    container_name: ntfy
+    restart: unless-stopped
+    command: serve
+    environment:
+      NTFY_BASE_URL: http://ntfy.example   # address used by the phone
+      NTFY_BEHIND_PROXY: "true"            # remove without a reverse proxy, and publish port 80 instead
+      TZ: Europe/Berlin
+```
+
+1. In Heliostat under *Settings → Notifications*: enter the server as reachable from Heliostat (`http://ntfy` in the same
+   Docker network) and a topic, save, and use *Send test*.
+2. In the ntfy app: add a subscription with that topic, choose *Use another server* and enter the address for the phone.
+
+Missed messages are kept for 12 hours (in memory) and delivered when the phone reconnects. This setup has no access
+control: like Heliostat itself, it is meant for a trusted network. Commands that fail later (e.g. a queued charge limit)
+are also shown on open Heliostat pages, even without ntfy.
+
 ## Development
 
 ```bash
@@ -134,7 +162,7 @@ Stack: Node ≥ 24 (runs the TypeScript server directly, built-in `node:sqlite`)
 server/
   devices/    goodwe.ts, modbus.ts, shelly.ts, tesla.ts   – protocol clients
   control/    smart.ts, schedule.ts, decide.ts            – pure control logic (unit tested)
-  services/   inverter.ts, plugs.ts, car.ts               – polling, state, actions
+  services/   inverter.ts, plugs.ts, car.ts, ntfy.ts      – polling, state, actions, notifications
   energy/     accumulator.ts, stats.ts                    – 15-minute energy slots, statistics
   import/     evcc.ts, cli.ts
   http/       server.ts, auth.ts                          – REST + Server-Sent Events

@@ -60,6 +60,16 @@ export const settingsSchema = z
     }),
     plugs: z.array(plugSchema).max(20),
     charging: chargingSchema,
+    notifications: z.object({
+      ntfyUrl: z.union([
+        z.literal(''),
+        z
+          .url({ protocol: /^https?$/, error: 'expected an address like http://ntfy', abort: true })
+          .max(255)
+          .refine((u) => new URL(u).pathname === '/', 'only the server address, without the topic'),
+      ]),
+      topic: z.string().regex(/^[-_A-Za-z0-9]{1,64}$/, 'only letters, digits, - and _ (at most 64)'),
+    }),
   })
   .refine((s) => s.car.minAmps <= s.car.maxAmps, { message: 'car.minAmps must be <= car.maxAmps', path: ['car', 'minAmps'] });
 
@@ -88,6 +98,7 @@ export const defaultSettings: Settings = {
     disableDelaySec: 180,
     schedules: [],
   },
+  notifications: { ntfyUrl: '', topic: 'heliostat' },
 };
 
 /**
@@ -103,6 +114,7 @@ export function withDefaults(raw: unknown): { settings: Settings; problems: stri
     car: { ...defaultSettings.car, ...r.car },
     plugs: Array.isArray(r.plugs) ? r.plugs : [],
     charging: { ...defaultSettings.charging, ...r.charging },
+    notifications: { ...defaultSettings.notifications, ...r.notifications },
   };
   const parsed = settingsSchema.safeParse(merged);
   return parsed.success

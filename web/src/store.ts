@@ -1,4 +1,4 @@
-import type { LiveState, LogEntry, SessionInfo, Settings } from '../../shared/types.ts';
+import type { AppNotification, LiveState, LogEntry, SessionInfo, Settings } from '../../shared/types.ts';
 
 /**
  * Client-side store: live state via Server-Sent Events, cached in localStorage so the last known
@@ -33,6 +33,7 @@ class Store extends EventTarget {
   private lastEventAt = 0;
   private watchdog: number | null = null;
   private logListeners = new Set<(e: LogEntry) => void>();
+  private notificationListeners = new Set<(n: AppNotification) => void>();
 
   constructor() {
     super();
@@ -77,6 +78,11 @@ class Store extends EventTarget {
     return () => this.logListeners.delete(fn);
   }
 
+  onNotification(fn: (n: AppNotification) => void): () => void {
+    this.notificationListeners.add(fn);
+    return () => this.notificationListeners.delete(fn);
+  }
+
   private emit(): void {
     this.dispatchEvent(new Event('change'));
   }
@@ -101,6 +107,11 @@ class Store extends EventTarget {
       this.lastEventAt = Date.now();
       const entry = JSON.parse((ev as MessageEvent).data) as LogEntry;
       for (const l of this.logListeners) l(entry);
+    });
+    es.addEventListener('notification', (ev) => {
+      this.lastEventAt = Date.now();
+      const n = JSON.parse((ev as MessageEvent).data) as AppNotification;
+      for (const l of this.notificationListeners) l(n);
     });
     es.onerror = () => {
       this.setConnected(false);

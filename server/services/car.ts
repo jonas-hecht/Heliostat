@@ -1,4 +1,4 @@
-import type { CarDecision, CarSettings, CarState, ChargeLimitResult, ChargingSettings } from '../../shared/types.ts';
+import type { AppNotification, CarDecision, CarSettings, CarState, ChargeLimitResult, ChargingSettings } from '../../shared/types.ts';
 import { decide } from '../control/decide.ts';
 import { MAX_RUN_MS, runEnded, startsBetween, type ScheduleRun } from '../control/schedule.ts';
 import { computeSurplus, SmartCharger, type SiteSnapshot, type SmartResult } from '../control/smart.ts';
@@ -46,9 +46,12 @@ interface ManualCharge {
   wakeAttempts: number;
   lastWakeAt: number;
   startFailures: number;
-  /** The car was seen charging, i.e. a stop afterwards was requested in the car. */
+  /** The car was seen charging, i.e. reaching the limit is news. */
   sawCharging: boolean;
 }
+
+/** `shownInApp`: the page that caused the notification already shows the problem itself. */
+export type Notify = (n: AppNotification, opts: { shownInApp: boolean }) => void;
 
 /** Persisted between restarts. */
 export interface CarPersisted {
@@ -126,6 +129,7 @@ export class CarController {
   private bleSeen = false;
   private readonly siteInfo: () => SiteInfo;
   private readonly onChange: () => void;
+  private readonly notify: Notify;
   private readonly persist: (p: CarPersisted) => void;
   private readonly factory: (s: CarSettings) => CarVehicle;
   private readonly now: () => number;
@@ -136,6 +140,7 @@ export class CarController {
     log: Logger;
     site: () => SiteInfo;
     onChange: () => void;
+    notify?: Notify;
     persisted?: CarPersisted;
     persist: (p: CarPersisted) => void;
     factory?: (s: CarSettings) => CarVehicle;
@@ -148,6 +153,7 @@ export class CarController {
     this.connLog.unstable = opts.car.unstableConnection === true;
     this.siteInfo = opts.site;
     this.onChange = opts.onChange;
+    this.notify = opts.notify ?? (() => {});
     this.persist = opts.persist;
     this.factory = opts.factory ?? ((s) => new TeslaBleProxy(s.proxyUrl, s.vin));
     this.now = opts.now ?? Date.now;
@@ -239,7 +245,7 @@ export class CarController {
     if (this.manual && this.state.soc !== null && this.state.soc >= percent) this.manual = null;
     if (this.state.scheduleLimit) {
       const waking = opts.wake === true && !this.run; // a running schedule decides itself about charging
-      this.state.scheduleLimit = { ...this.state.scheduleLimit, restoreTo: percent };
+      this.state.scheduleLimit = { ...this.state.scheduleLimit, restoreTo: percent, requested: true };
       this.state.pendingChargeLimitSoc = null;
       if (waking) this.startManual(percent);
       else this.log.info(`Charge limit ${percent}% will be set after the schedule`);
@@ -249,7 +255,12 @@ export class CarController {
       return waking ? { applied: false, pending: true, waking: true } : { applied: false, pending: false, afterSchedule: true };
     }
     if (this.state.sleep === 'awake' && this.recentlyChecked()) {
-      await this.withVehicle((v) => v.setChargeLimit(percent));
+      try {
+        await this.withVehicle((v) => v.setChargeLimit(percent));
+      } catch (err) {
+        this.notifyFailure(`Setting the charge limit to ${percent}% failed: ${errMsg(err)}`, { shownInApp: true });
+        throw err;
+      }
       this.lastCommandAt = this.now();
       this.state.chargeLimitSoc = percent;
       this.state.pendingChargeLimitSoc = null;
@@ -317,6 +328,8 @@ export class CarController {
       this.log.info(`Schedule ${schedule.time} started: charge to ${schedule.targetSoc}% with ${schedule.amps} A`);
       this.lastScheduleWake = 0;
       this.scheduleWakes = 0;
+      // not for a start that was missed long ago (server was down)
+      if (now - at < MAX_RUN_MS) this.notifyScheduleStarted(this.run);
     }
     this.lastScheduleCheck = now;
 
@@ -327,6 +340,7 @@ export class CarController {
     if (this.run) {
       const fresh = this.dataFresh(now);
       if (fresh && this.state.pluggedIn) this.run.sawPluggedIn = true;
+      if (fresh && this.state.soc !== null && this.state.soc < this.run.targetSoc) this.run.sawBelowTarget = true;
       const end = runEnded(this.run, now, this.charging.schedules, { soc: this.state.soc, pluggedIn: this.state.pluggedIn, fresh });
       if (end) this.endRun(end);
     }
@@ -386,8 +400,8 @@ export class CarController {
       this.log.info('Charge now: car is not plugged in');
       this.manual = null;
     } else if (soc !== null && limit !== null && soc >= limit) {
-      this.log.info(`Charge now: limit reached (${soc}%)`);
       this.manual = null;
+      if (m.sawCharging) this.notifyTargetReached(soc);
     } else if (now - m.startedAt > MAX_RUN_MS) {
       this.log.info('Charge now: ended after 12 h');
       this.manual = null;
@@ -397,10 +411,32 @@ export class CarController {
   private failManual(text: string): void {
     this.manual = null;
     this.log.warn(`Charge now failed: ${text}`);
+    this.notifyFailure(text);
   }
 
   private notWokenText(): string {
     return `The car could not be woken. The charge limit of ${this.normalLimit()}% will be set when it is awake next time.`;
+  }
+
+  // ------------------------------------------------------------------ notifications
+
+  private notifyScheduleStarted(run: ScheduleRun): void {
+    const { soc, pluggedIn } = this.state;
+    const name = this.carSettings.name;
+    let body: string;
+    if (soc !== null && soc >= run.targetSoc) body = `${name} is already at ${soc}% (target ${run.targetSoc}%).`;
+    else if (pluggedIn === false) body = `${name} is not plugged in. Plug it in to charge to ${run.targetSoc}%.`;
+    else body = `Charging ${name} ${soc === null ? '' : `from ${soc}% `}to ${run.targetSoc}% with ${run.amps} A.`;
+    this.notify({ type: 'schedule-started', title: 'Schedule started', body }, { shownInApp: false });
+  }
+
+  private notifyTargetReached(soc: number | null): void {
+    const body = soc === null ? `${this.carSettings.name} is charged.` : `${this.carSettings.name} is charged to ${soc}%.`;
+    this.notify({ type: 'target-reached', title: 'Charging target reached', body }, { shownInApp: false });
+  }
+
+  private notifyFailure(body: string, opts = { shownInApp: false }): void {
+    this.notify({ type: 'command-failed', title: `${this.carSettings.name}: command failed`, body }, opts);
   }
 
   // ------------------------------------------------------------------ steps
@@ -548,8 +584,14 @@ export class CarController {
     this.log.info(`Charging complete at ${cs.soc}%`);
     this.appStartedCharging = false;
     if (cs.chargeLimitSoc === 100) this.lastFullChargeAt = this.now();
-    if (this.state.pendingChargeLimitSoc === null) this.manual = null;
-    if (this.run && cs.chargeLimitSoc >= this.run.targetSoc) this.endRun('target-reached');
+    const manual = this.manual !== null && this.state.pendingChargeLimitSoc === null;
+    if (manual) this.manual = null;
+    if (this.run && cs.chargeLimitSoc >= this.run.targetSoc) {
+      this.run.sawBelowTarget = true;
+      this.endRun('target-reached');
+    } else if (manual) {
+      this.notifyTargetReached(cs.soc);
+    }
   }
 
   private evaluateSmart(now: number): { surplusW: number | null; smart: SmartResult } {
@@ -708,6 +750,7 @@ export class CarController {
     } else {
       this.state.pendingChargeLimitSoc = null;
       this.manual = null;
+      this.notifyFailure(`Setting the charge limit to ${pending}% failed: ${this.state.lastError}`);
     }
   }
 
@@ -752,17 +795,19 @@ export class CarController {
     const ok = await this.command(v, what, (x) => x.setChargeLimit(desired), 'info');
     if (ok) {
       this.state.chargeLimitSoc = desired;
-      this.state.scheduleLimit = desired === normal ? null : { raisedTo: desired, restoreTo: normal };
+      this.state.scheduleLimit = desired === normal ? null : { ...sl, raisedTo: desired, restoreTo: normal };
       this.restoreAttempts = 0;
       this.lastRestoreAttempt = 0;
       this.requestRead(PROXY_CACHE_MS + 2000);
     } else if (run) {
       run.limitFailed = true;
+      if (sl?.requested && desired === normal) this.notifyFailure(`Setting the charge limit to ${desired}% failed: ${this.state.lastError}`);
       this.log.warn(`The car will stop charging at its own limit of ${carLimit}%`);
     } else {
       this.lastRestoreAttempt = now;
       if (++this.restoreAttempts >= LIMIT_RESTORE_ATTEMPTS) {
         this.log.error(`Could not restore the charge limit to ${desired}% – please set it manually`);
+        if (sl?.requested) this.notifyFailure(`The charge limit could not be set to ${desired}% after the schedule. Please set it manually.`);
         this.state.scheduleLimit = null;
         this.restoreAttempts = 0;
       }
@@ -806,6 +851,7 @@ export class CarController {
       'schedule-removed': 'schedule disabled or removed',
     };
     this.log.info(`Schedule finished: ${labels[reason] ?? reason}`);
+    if (reason === 'target-reached' && this.run.sawBelowTarget) this.notifyTargetReached(this.state.soc);
     this.run = null;
   }
 

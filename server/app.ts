@@ -1,10 +1,11 @@
-import type { ChargingSettings, EnergyTotals, LiveState, Settings } from '../shared/types.ts';
+import type { AppNotification, ChargingSettings, EnergyTotals, LiveState, Settings } from '../shared/types.ts';
 import type { Db } from './db.ts';
 import { EnergyAccumulator, type PowerSample } from './energy/accumulator.ts';
 import { startOfLocalDay, totals } from './energy/stats.ts';
 import type { LogSink, Logger } from './log.ts';
 import { CarController, type CarPersisted, type CarVehicle } from './services/car.ts';
 import { InverterService, type InverterDevice } from './services/inverter.ts';
+import { NtfyService } from './services/ntfy.ts';
 import { PlugService, type PlugDevice } from './services/plugs.ts';
 import { settingsSchema, withDefaults } from './settings.ts';
 
@@ -23,9 +24,11 @@ export interface AppOptions {
   inverterFactory?: (s: Settings['inverter']) => InverterDevice;
   plugFactory?: (p: Settings['plugs'][number]) => PlugDevice;
   carFactory?: (c: Settings['car']) => CarVehicle;
+  ntfyFetch?: typeof fetch;
 }
 
 type StateListener = (s: LiveState) => void;
+type NotificationListener = (n: AppNotification) => void;
 
 export class App {
   readonly db: Db;
@@ -36,8 +39,10 @@ export class App {
   readonly inverter: InverterService;
   readonly plugs: PlugService;
   readonly car: CarController;
+  readonly ntfy: NtfyService;
   private readonly acc: EnergyAccumulator;
   private listeners = new Set<StateListener>();
+  private notificationListeners = new Set<NotificationListener>();
   private broadcastTimer: NodeJS.Timeout | null = null;
   private lastBroadcast = 0;
   private timers: NodeJS.Timeout[] = [];
@@ -107,6 +112,8 @@ export class App {
       factory: opts.plugFactory,
     });
 
+    this.ntfy = new NtfyService({ settings: () => this.settings.notifications, log: this.logSink.logger('ntfy'), fetchFn: opts.ntfyFetch });
+
     this.car = new CarController({
       car: this.settings.car,
       charging: this.settings.charging,
@@ -116,6 +123,10 @@ export class App {
         return { site: r ? { gridW: r.gridW, batteryW: r.batteryW, batterySoc: r.batterySoc } : null };
       },
       onChange: () => this.changed(),
+      notify: (n, { shownInApp }) => {
+        void this.ntfy.notify(n);
+        if (!shownInApp) for (const l of this.notificationListeners) l(n);
+      },
       persisted: this.db.getKv<CarPersisted>('car.state'),
       persist: (p) => this.db.setKv('car.state', p),
       factory: opts.carFactory,
@@ -186,6 +197,11 @@ export class App {
   onState(l: StateListener): () => void {
     this.listeners.add(l);
     return () => this.listeners.delete(l);
+  }
+
+  onNotification(l: NotificationListener): () => void {
+    this.notificationListeners.add(l);
+    return () => this.notificationListeners.delete(l);
   }
 
   /** Throttled broadcast of the live state to all listeners. */

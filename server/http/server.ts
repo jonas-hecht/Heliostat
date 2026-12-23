@@ -119,6 +119,7 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     res.write('retry: 3000\n\n');
     send('state', app.liveState());
     const offState = app.onState((s) => send('state', s));
+    const offNotification = app.onNotification((n) => send('notification', n));
     const offLog = app.logSink.onEntry((e: LogEntry) => send('log', e));
     // a real event (not a comment) so the browser can detect a dead connection
     const ping = setInterval(() => send('ping', { ts: Date.now() }), 10_000);
@@ -126,6 +127,7 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
       clearInterval(ping);
       offState();
       offLog();
+      offNotification();
     });
   });
 
@@ -144,6 +146,16 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   server.post('/api/car/charge-limit', { preHandler: requireAuth }, async (req) => {
     const { soc, wake } = z.object({ soc: z.number().int().min(50).max(100), wake: z.boolean().default(false) }).parse(req.body);
     return app.car.setChargeLimit(soc, { wake });
+  });
+
+  server.post('/api/notifications/test', { preHandler: requireAuth }, async (_req, reply) => {
+    try {
+      await app.ntfy.test();
+    } catch (err) {
+      log.warn(`Test notification failed: ${errMsg(err)}`);
+      return reply.code(502).send({ error: errMsg(err) });
+    }
+    return { ok: true };
   });
 
   server.post('/api/import/evcc', { preHandler: requireAuth }, async (req) => {

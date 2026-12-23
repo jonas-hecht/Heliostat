@@ -77,12 +77,14 @@ export class HsSettingsPage extends LitElement {
   declare error: string;
   declare importing: boolean;
   declare importResult: EvccImportResult | null;
+  declare testing: boolean;
   static properties = {
     draft: { state: true },
     saving: { state: true },
     error: { state: true },
     importing: { state: true },
     importResult: { state: true },
+    testing: { state: true },
   };
   private unsub: (() => void) | null = null;
 
@@ -93,6 +95,7 @@ export class HsSettingsPage extends LitElement {
     this.error = '';
     this.importing = false;
     this.importResult = null;
+    this.testing = false;
   }
 
   connectedCallback(): void {
@@ -123,7 +126,7 @@ export class HsSettingsPage extends LitElement {
 
   private num(path: Path, label: string, opts: { step?: number; min?: number; max?: number; hint?: string } = {}) {
     let v: unknown = this.current;
-    for (const k of path) v = (v as Record<string | number, unknown>)[k];
+    for (const k of path) v = (v as Record<string | number, unknown> | undefined)?.[k]; // cached settings of an older version may lack it
     return html`<label class="field"
       >${label}
       <input
@@ -141,7 +144,7 @@ export class HsSettingsPage extends LitElement {
 
   private text(path: Path, label: string, opts: { placeholder?: string; hint?: string } = {}) {
     let v: unknown = this.current;
-    for (const k of path) v = (v as Record<string | number, unknown>)[k];
+    for (const k of path) v = (v as Record<string | number, unknown> | undefined)?.[k]; // cached settings of an older version may lack it
     return html`<label class="field"
       >${label}
       <input
@@ -159,7 +162,7 @@ export class HsSettingsPage extends LitElement {
   /** "Unstable connection" checkbox (spans the whole row of a fields grid). */
   private unstable(path: Path) {
     let v: unknown = this.current;
-    for (const k of path) v = (v as Record<string | number, unknown>)[k];
+    for (const k of path) v = (v as Record<string | number, unknown> | undefined)?.[k]; // cached settings of an older version may lack it
     return html`<label class="row small wide" title="For devices whose connection drops often, e.g. on weak WiFi">
       <input
         type="checkbox"
@@ -210,6 +213,39 @@ export class HsSettingsPage extends LitElement {
     } finally {
       this.importing = false;
     }
+  }
+
+  private async testNotification() {
+    if (!(await ensureLogin())) return;
+    this.testing = true;
+    try {
+      await store.api('notifications/test', { method: 'POST' });
+      toast('Test notification sent');
+    } catch (err) {
+      toast(`Test notification failed: ${(err as Error).message}`, 'error');
+    } finally {
+      this.testing = false;
+    }
+  }
+
+  private renderNotifications(locked: boolean) {
+    const ready = Boolean(store.settings?.notifications?.ntfyUrl) && !this.dirty;
+    return html`<div class="card">
+      <h2>
+        <span class="grow">Notifications (ntfy)</span>
+        <button class="icon" ?disabled=${locked || this.testing || !ready} title=${this.dirty ? 'Save the settings first' : ''} @click=${this.testNotification}>
+          Send test
+        </button>
+      </h2>
+      <div class="muted small" style="margin-bottom:12px">
+        When a schedule starts, when the charging target is reached, and when the car does not accept a command sent from Heliostat. Subscribe to
+        the topic in the ntfy app to get them on your phone.
+      </div>
+      <div class="fields">
+        ${this.text(['notifications', 'ntfyUrl'], 'ntfy server', { placeholder: 'http://ntfy', hint: 'As reachable from Heliostat. Empty = off' })}
+        ${this.text(['notifications', 'topic'], 'Topic')}
+      </div>
+    </div>`;
   }
 
   private addPlug() {
@@ -308,6 +344,8 @@ export class HsSettingsPage extends LitElement {
           ${this.unstable(['car', 'unstableConnection'])}
         </div>
       </div>
+
+      ${this.renderNotifications(locked)}
 
       <div class="card">
         <h2>Solar charging timing</h2>

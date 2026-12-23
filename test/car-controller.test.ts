@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CarSettings, ChargingSettings } from '../shared/types.ts';
+import type { AppNotification, CarSettings, ChargingSettings } from '../shared/types.ts';
 import type { BodyControllerState, ChargeState } from '../server/devices/tesla.ts';
 import { TeslaError } from '../server/devices/tesla.ts';
 import { nullLogger } from '../server/log.ts';
@@ -80,6 +80,7 @@ const carSettings: CarSettings = { ...defaultSettings.car, enabled: true, proxyU
 function setup(charging: Partial<ChargingSettings> = {}, startAt = new Date(2026, 11, 19, 10, 0).getTime()) {
   let now = startAt;
   const fake = new FakeCar();
+  const notes: (AppNotification & { shownInApp: boolean })[] = [];
   let site: SiteInfo['site'] | (() => SiteInfo['site']) = { gridW: 300, batteryW: 0, batterySoc: 50 };
   const ctl = new CarController({
     car: carSettings,
@@ -87,6 +88,7 @@ function setup(charging: Partial<ChargingSettings> = {}, startAt = new Date(2026
     log: nullLogger,
     site: () => ({ site: typeof site === 'function' ? site() : site }),
     onChange: () => {},
+    notify: (n, o) => notes.push({ ...n, ...o }),
     persist: () => {},
     factory: () => fake,
     now: () => now,
@@ -95,6 +97,8 @@ function setup(charging: Partial<ChargingSettings> = {}, startAt = new Date(2026
   return {
     ctl,
     fake,
+    notes,
+    types: () => notes.map((n) => n.type),
     advance: async (ms: number, step = 5000) => {
       const end = now + ms;
       while (now < end) {
@@ -410,17 +414,21 @@ describe('CarController – wake the car, apply the limit and charge now', () =>
     return t;
   }
 
-  it('wakes, sets the limit, charges with full power despite solar charging', async () => {
+  it('wakes, sets the limit, charges with full power despite solar charging, and reports the target', async () => {
     const t = await asleep({ smartEnabled: true });
     t.fake.cs = { ...t.fake.cs, requestedAmps: 6 };
     await expect(t.ctl.setChargeLimit(90, { wake: true })).resolves.toEqual({ applied: false, pending: true, waking: true });
     await t.advance(3 * 60_000);
     expect(t.fake.wakingCalls()).toEqual(['wake', 'limit:90', 'amps:16', 'start']);
     expect(t.ctl.decision.mode).toBe('manual');
+    expect(t.notes).toEqual([]);
 
     t.fake.cs = { ...t.fake.cs, soc: 90 };
     await t.advance(60_000);
+    expect(t.types()).toEqual(['target-reached']);
+    expect(t.notes[0].body).toBe('Car is charged to 90%.');
     await t.advance(30 * 60_000);
+    expect(t.types()).toHaveLength(1);
     expect(t.fake.wakingCalls()).toHaveLength(4);
   });
 
@@ -443,6 +451,7 @@ describe('CarController – wake the car, apply the limit and charge now', () =>
     expect(t.ctl.lastFullChargeAt).toBeNull();
     t.fake.cs = { ...t.fake.cs, soc: 98, charging: false, chargingState: 'Complete' };
     await t.advance(10 * 60_000);
+    expect(t.types()).toEqual(['target-reached']);
     expect(t.ctl.lastFullChargeAt).toBeGreaterThan(0);
     expect(t.fake.wakingCalls().filter((c) => c === 'start')).toHaveLength(1);
   });
@@ -454,6 +463,7 @@ describe('CarController – wake the car, apply the limit and charge now', () =>
       await t.ctl.setChargeLimit(90, { wake: true });
       await t.advance(10 * 60_000);
       expect(t.fake.wakingCalls()).toEqual(['wake', 'limit:90']);
+      expect(t.notes).toEqual([]);
     }
   });
 
@@ -467,7 +477,7 @@ describe('CarController – wake the car, apply the limit and charge now', () =>
     expect(t.ctl.decision.charge).not.toBe(true);
   });
 
-  it('gives up when the car cannot be woken; the limit stays queued', async () => {
+  it('gives up and notifies once when the car cannot be woken; the limit stays queued', async () => {
     const t = await asleep();
     let wakes = 0;
     t.fake.wakeUp = async () => {
@@ -477,10 +487,11 @@ describe('CarController – wake the car, apply the limit and charge now', () =>
     await t.ctl.setChargeLimit(90, { wake: true });
     await t.advance(30 * 60_000);
     expect(wakes).toBe(3);
+    expect(t.types()).toEqual(['command-failed']);
     expect(t.ctl.state.pendingChargeLimitSoc).toBe(90);
   });
 
-  it('gives up when the car does not start charging', async () => {
+  it('notifies when the car does not start charging', async () => {
     const t = await asleep();
     t.fake.chargeStart = async () => {
       t.fake.calls.push('start');
@@ -489,5 +500,54 @@ describe('CarController – wake the car, apply the limit and charge now', () =>
     await t.ctl.setChargeLimit(90, { wake: true });
     await t.advance(30 * 60_000);
     expect(t.fake.calls.filter((c) => c === 'start')).toHaveLength(3);
+    expect(t.types()).toEqual(['command-failed']);
+    expect(t.notes[0].body).toContain('unauthorized');
+  });
+});
+
+describe('CarController – notifications', () => {
+  const schedules = [{ id: 's', enabled: true, days: [1, 2, 3, 4, 5, 6, 7], time: '10:30', targetSoc: 70, amps: 10 }];
+
+  it('reports the start of a schedule and its target once each', async () => {
+    const t = setup({ schedules });
+    await t.advance(35 * 60_000);
+    expect(t.types()).toEqual(['schedule-started']);
+    t.fake.cs = { ...t.fake.cs, soc: 70 };
+    await t.advance(30 * 60_000);
+    expect(t.types()).toEqual(['schedule-started', 'target-reached']);
+  });
+
+  it('says so when the car is not plugged in or already charged at the start', async () => {
+    for (const [cs, text] of [
+      [{ pluggedIn: false, chargingState: 'Disconnected' }, 'not plugged in'],
+      [{ soc: 75 }, 'already at 75%'],
+    ] as const) {
+      const t = setup({ schedules });
+      t.fake.cs = { ...t.fake.cs, ...cs };
+      t.fake.sleep = 'awake';
+      await t.advance(35 * 60_000);
+      expect(t.types()).toEqual(['schedule-started']);
+      expect(t.notes[0].body).toContain(text);
+    }
+  });
+
+  it('reports a refused charge limit, set directly or queued', async () => {
+    const t = setup();
+    t.fake.failLimit = true;
+    await t.advance(10_000);
+    await t.ctl.setChargeLimit(90); // asleep: queued
+    expect(t.notes).toEqual([]);
+    t.fake.sleep = 'awake';
+    await t.advance(30_000);
+    expect(t.notes).toMatchObject([{ type: 'command-failed', shownInApp: false }]);
+    await expect(t.ctl.setChargeLimit(90)).rejects.toThrow('unauthorized');
+    expect(t.notes[1]).toMatchObject({ type: 'command-failed', shownInApp: true });
+  });
+
+  it('does not report a limit refused for a schedule (not sent from the GUI)', async () => {
+    const t = setup({ schedules: [{ ...schedules[0], targetSoc: 90 }] });
+    t.fake.failLimit = true;
+    await t.advance(60 * 60_000);
+    expect(t.types()).toEqual(['schedule-started']);
   });
 });
