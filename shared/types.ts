@@ -8,6 +8,13 @@ export interface PriceSettings {
   exportEurPerKwh: number;
 }
 
+export interface SystemSettings {
+  /** Total costs of solar system and home battery. 0 = not entered (no payoff statistic). */
+  costEur: number;
+  /** Start of operation, "YYYY-MM-DD". Empty = when the recorded data starts. */
+  since: string;
+}
+
 export interface InverterSettings {
   host: string;
   port: number;
@@ -87,6 +94,7 @@ export interface NotificationSettings {
 
 export interface Settings {
   prices: PriceSettings;
+  system: SystemSettings;
   battery: BatterySettings;
   inverter: InverterSettings;
   car: CarSettings;
@@ -219,6 +227,27 @@ export interface StatsResponse {
     /** When the car was last charged to 100 % (ms). */
     lastFullChargeAt: number | null;
   };
+  /** Only present when the costs of the system are entered in the settings. */
+  payoff?: PayoffStats;
+}
+
+/** Savings compared with the costs of the system. */
+export interface PayoffStats {
+  costEur: number;
+  /** Saved until today. */
+  savedEur: number;
+  /** Expected savings per year. null = not enough data yet. */
+  annualEur: number | null;
+  /** Parts of the year have no data yet and are based on a typical solar year. */
+  rough: boolean;
+  /** Days since the start of operation without data, whose savings are estimated. */
+  estimatedDays: number;
+  /** ms, in the past or the future. null = unknown or not within 40 years. */
+  breakEvenAt: number | null;
+  /** Accumulated savings: until today, and projected from then on. t in ms. */
+  t: number[];
+  saved: (number | null)[];
+  projected: (number | null)[];
 }
 
 // ---------------------------------------------------------------- notifications

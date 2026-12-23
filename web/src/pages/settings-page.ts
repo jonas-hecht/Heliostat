@@ -142,13 +142,13 @@ export class HsSettingsPage extends LitElement {
     >`;
   }
 
-  private text(path: Path, label: string, opts: { placeholder?: string; hint?: string } = {}) {
+  private text(path: Path, label: string, opts: { placeholder?: string; hint?: string; type?: 'text' | 'date' } = {}) {
     let v: unknown = this.current;
     for (const k of path) v = (v as Record<string | number, unknown> | undefined)?.[k]; // cached settings of an older version may lack it
     return html`<label class="field"
       >${label}
       <input
-        type="text"
+        type=${opts.type ?? 'text'}
         autocapitalize="off"
         spellcheck="false"
         placeholder=${opts.placeholder ?? ''}
@@ -304,6 +304,14 @@ export class HsSettingsPage extends LitElement {
         <div class="fields">
           ${this.num(['prices', 'importEurPerKwh'], 'Grid import (€/kWh)', { step: 0.001, min: 0 })}
           ${this.num(['prices', 'exportEurPerKwh'], 'Feed-in (€/kWh)', { step: 0.001, min: 0 })}
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>System payoff</h2>
+        <div class="fields">
+          ${this.num(['system', 'costEur'], 'Costs of the system (€)', { step: 0.01, min: 0, hint: 'Shows on the statistics page when it breaks even. 0 = off' })}
+          ${this.text(['system', 'since'], 'In operation since (optional)', { type: 'date', hint: 'Savings before the first recorded day are estimated' })}
         </div>
       </div>
 

@@ -10,6 +10,8 @@ export interface ChartSeries {
   colorVar: string;
   values: (number | null)[];
   fill?: boolean;
+  /** Dashed line, e.g. for a projection. */
+  dashed?: boolean;
 }
 
 /** Time series line chart (uPlot) with crosshair readout, theme-aware colors and responsive width. */
@@ -177,6 +179,7 @@ export class HsTimeChart extends LitElement {
           label: s.label,
           stroke: v(s.colorVar),
           width: 2,
+          dash: s.dashed ? [6, 5] : undefined,
           // canvas does not understand color-mix(): append an alpha byte to the hex color
           fill: s.fill && /^#[0-9a-f]{6}$/i.test(v(s.colorVar)) ? `${v(s.colorVar)}2e` : undefined,
           points: { show: false },
@@ -323,7 +326,7 @@ export class HsTimeChart extends LitElement {
   render() {
     return html`<div class="legend">
         ${this.series.length > 1
-          ? this.series.map((s) => html`<span><i style="background:var(${s.colorVar})"></i>${s.label}</span>`)
+          ? this.series.map((s) => html`<span><i style="background:${s.dashed ? `repeating-linear-gradient(90deg, var(${s.colorVar}) 0 4px, transparent 4px 6px)` : `var(${s.colorVar})`}"></i>${s.label}</span>`)
           : nothing}
         ${this.zoomed ? html`<button class="icon reset" @click=${this.resetZoom}>Reset zoom</button>` : nothing}
       </div>

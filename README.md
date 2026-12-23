@@ -5,8 +5,11 @@ An opinionated EVCC alternative with a simpler, more cohesive UI and configurati
 Notable features that EVCC (comparing with 0.321.0) does not have:
 - setting the charge limit of the car
 - charging schedules (useful for weekly 100% charges for LFP batteries)
+- statistics for average car SOC and days since last 100% charge
 - reading the last known content on the page if the server is offline 
 - control of regular consumers like a Shelly Plug (turn ON when above X home battery SOC)
+- notifications (using ntfy)
+- a system payoff statistic: an approximation when the solar income breaks even with the costs of installation
 
 At the moment only the following externals are supported: 
 - **GoodWe ET hybrid inverter** (GW12K-ET-20 G2) with home battery, via Modbus TCP
@@ -21,7 +24,8 @@ At the moment only the following externals are supported:
   charging control, smart plugs, today's totals.
 - **Statistics** – complete timeline: consumption (house/car), self-produced, grid import/export with cost and
   feed-in revenue, car energy, average car SoC, last 100 % charge of the car (useful for LFP batteries), plugs, home
-  battery SoC history, energy per day. Every chart has a table view.
+  battery SoC history, energy per day, and when the system pays off. Every chart has a table
+  view.
 - **Notifications** on the phone via a self-hosted [ntfy](https://ntfy.sh) – schedule started, charging target reached, command not accepted by the car.
 - **Log viewer** – logs since the last start (earlier runs on request), filter by level/source, full-text search, live tail.
 - **Settings** – prices, devices, timing; **import from evcc** (history + settings).
@@ -118,6 +122,17 @@ Based on the proxy source and measurements on current Model 3 firmware:
 - **Car/proxy**: BLE errors and "not in range" are detected and backed off (2 min when out of range); all states are logged.
 - **Unstable connection** (setting per inverter, car and plug): disconnects and reconnects are logged only as debug
   messages instead of warning/info. An outage longer than 1 hour is still reported once as a warning.
+
+## System payoff
+
+Enter the costs under *Settings → System payoff* to see on the statistics page when the system breaks even.
+
+- Saved = electricity that did not have to be bought (consumption − grid import) + feed-in revenue. Recorded days count
+  with the prices of that time, the projection uses the current prices. Loans, maintenance, price changes and ageing of
+  the panels are not considered.
+- The projection uses the average of each calendar month in the last 12 months. Months without data yet are based on a
+  typical Central European solar year; the estimate is then marked as rough. It needs at least 30 fully recorded days.
+- With *In operation since*, the savings of days before the first recorded one are estimated as well.
 
 ## Notifications
 

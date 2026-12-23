@@ -1,10 +1,14 @@
 import { css, html, LitElement, nothing } from 'lit';
-import type { StatsResponse } from '../../../shared/types.ts';
+import type { PayoffStats, StatsResponse } from '../../../shared/types.ts';
 import { store } from '../store.ts';
 import { fmtDate, fmtEur, fmtKwh, shared } from '../styles.ts';
 import '../components/time-chart.ts';
 
 const CACHE_KEY = 'heliostat.stats.v1';
+
+function fmtMonth(ts: number, month: 'long' | 'short'): string {
+  return new Date(ts).toLocaleDateString(undefined, { month, year: 'numeric' });
+}
 
 /** Calendar days between then and today. */
 function daysSince(ts: number): number {
@@ -45,6 +49,11 @@ export class HsStatsPage extends LitElement {
         font-size: 12px;
         color: var(--text-2);
         margin-top: 2px;
+      }
+      .payoff {
+        font-size: 22px;
+        font-weight: 650;
+        margin-bottom: 2px;
       }
       .charts {
         display: grid;
@@ -89,13 +98,15 @@ export class HsStatsPage extends LitElement {
   declare error: string;
   declare tableDaily: boolean;
   declare tableSoc: boolean;
-  static properties = { stats: { state: true }, error: { state: true }, tableDaily: { state: true }, tableSoc: { state: true } };
+  declare tablePayoff: boolean;
+  static properties = { stats: { state: true }, error: { state: true }, tableDaily: { state: true }, tableSoc: { state: true }, tablePayoff: { state: true } };
 
   constructor() {
     super();
     this.error = '';
     this.tableDaily = false;
     this.tableSoc = false;
+    this.tablePayoff = false;
     try {
       this.stats = JSON.parse(localStorage.getItem(CACHE_KEY) ?? 'null') as StatsResponse | null;
     } catch {
@@ -142,6 +153,68 @@ export class HsStatsPage extends LitElement {
       full === null ? 'None recorded' : fmtDate(full, { weekday: true }),
       '--c-car',
     )}`;
+  }
+
+  /** Last known value of each month, newest first. */
+  private payoffMonthly(p: PayoffStats) {
+    const rows = new Map<string, { t: number; eur: number; projected: boolean }>();
+    p.t.forEach((t, i) => {
+      const eur = p.saved[i] ?? p.projected[i];
+      const d = new Date(t);
+      if (eur !== null) rows.set(`${d.getFullYear()}-${d.getMonth()}`, { t, eur, projected: p.saved[i] === null });
+    });
+    return [...rows.values()].reverse();
+  }
+
+  private renderPayoff(p: PayoffStats) {
+    const month = p.breakEvenAt === null ? '' : fmtMonth(p.breakEvenAt, 'long');
+    const headline =
+      p.breakEvenAt !== null
+        ? p.breakEvenAt <= Date.now()
+          ? `Paid off since ${month}`
+          : `Breaks even around ${month}`
+        : p.annualEur === null
+          ? 'Not enough data for an estimate yet'
+          : 'Does not break even within 40 years';
+    const notes = [
+      p.annualEur === null ? 'The estimate needs at least 30 fully recorded days.' : 'Projection with the current electricity prices.',
+      p.rough ? 'Rough estimate: months without data yet are based on a typical solar year.' : '',
+      p.estimatedDays > 0 ? `Savings of ${p.estimatedDays} days without data are estimated.` : '',
+    ].filter(Boolean);
+    const series = [
+      { label: 'Saved', colorVar: '--c-battery', values: p.saved, fill: true },
+      ...(p.projected.some((v) => v !== null) ? [{ label: 'Projection', colorVar: '--c-battery', values: p.projected, dashed: true }] : []),
+      { label: 'System costs', colorVar: '--c-grid', values: p.t.map(() => p.costEur) },
+    ];
+    return html`<div class="card">
+      <h2>
+        <span class="grow">System payoff</span>
+        <button class="icon" @click=${() => (this.tablePayoff = !this.tablePayoff)}>${this.tablePayoff ? 'Chart' : 'Table'}</button>
+      </h2>
+      <div class="payoff">${headline}</div>
+      <div class="muted small" style="margin-bottom:12px">
+        ${fmtEur(p.savedEur)} of ${fmtEur(p.costEur)} saved (${Math.floor((p.savedEur / p.costEur) * 100)} %)${p.annualEur !== null
+          ? ` · about ${fmtEur(p.annualEur)} per year`
+          : ''}
+      </div>
+      ${this.tablePayoff
+        ? html`<div class="tablewrap">
+            <table>
+              <thead><tr><th>Month</th><th>Saved in total</th><th>Still to go</th></tr></thead>
+              <tbody>
+                ${this.payoffMonthly(p).map(
+                  (r) => html`<tr>
+                    <td>${fmtMonth(r.t, 'short')}${r.projected ? ' (projected)' : ''}</td>
+                    <td>${fmtEur(r.eur)}</td>
+                    <td>${fmtEur(Math.max(0, p.costEur - r.eur))}</td>
+                  </tr>`,
+                )}
+              </tbody>
+            </table>
+          </div>`
+        : html`<hs-time-chart .x=${p.t} .series=${series} unit="€" .decimals=${0} dateOnly></hs-time-chart>`}
+      <div class="muted small" style="margin-top:6px">${notes.join(' ')}</div>
+    </div>`;
   }
 
   /** Daily SoC min/max for the table view. */
@@ -262,6 +335,8 @@ export class HsStatsPage extends LitElement {
               ></hs-time-chart>`}
           <div class="muted small" style="margin-top:6px">Zoom: drag across the chart (pinch on touch screens), reset with a double-click or double-tap.</div>
         </div>
+
+        ${s.payoff ? this.renderPayoff(s.payoff) : nothing}
       </div>
     `;
   }

@@ -3,8 +3,9 @@ import fastifyCookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
 import { z } from 'zod';
-import type { EvccImportRequest, LogEntry, LogLevel, SessionInfo, Settings } from '../../shared/types.ts';
+import type { EvccImportRequest, LogEntry, LogLevel, SessionInfo, Settings, StatsResponse } from '../../shared/types.ts';
 import type { App } from '../app.ts';
+import { payoff, payoffDays } from '../energy/payoff.ts';
 import { statistics } from '../energy/stats.ts';
 import { importFromEvcc } from '../import/evcc.ts';
 import { errMsg } from '../log.ts';
@@ -75,7 +76,12 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
 
   server.get('/api/settings', async (): Promise<Settings> => app.settings);
 
-  server.get('/api/stats', async () => statistics(app.db, app.settings.plugs, app.car.lastFullChargeAt));
+  server.get('/api/stats', async (): Promise<StatsResponse> => {
+    const { plugs, system, prices } = app.settings;
+    const stats = statistics(app.db, plugs, app.car.lastFullChargeAt);
+    const p = system.costEur > 0 ? payoff(payoffDays(app.db), system, prices, Date.now()) : null;
+    return p ? { ...stats, payoff: p } : stats;
+  });
 
   server.get('/api/logs', async (req) => {
     const q = z

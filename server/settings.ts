@@ -38,6 +38,10 @@ export const settingsSchema = z
       importEurPerKwh: z.number().min(0).max(10),
       exportEurPerKwh: z.number().min(0).max(10),
     }),
+    system: z.object({
+      costEur: z.number().min(0).max(10_000_000),
+      since: z.union([z.literal(''), z.iso.date()]),
+    }),
     battery: z.object({ capacityKwh: z.number().min(0).max(1000) }),
     inverter: z.object({
       host: z.string().max(255),
@@ -75,6 +79,7 @@ export const settingsSchema = z
 
 export const defaultSettings: Settings = {
   prices: { importEurPerKwh: 0.3, exportEurPerKwh: 0.08 },
+  system: { costEur: 0, since: '' },
   battery: { capacityKwh: 10 },
   inverter: { host: '', port: 502, unitId: 247, pollIntervalSec: 5 },
   car: {
@@ -109,6 +114,7 @@ export function withDefaults(raw: unknown): { settings: Settings; problems: stri
   const r = (raw ?? {}) as Partial<Settings>;
   const merged: Settings = {
     prices: { ...defaultSettings.prices, ...r.prices },
+    system: { ...defaultSettings.system, ...r.system },
     battery: { ...defaultSettings.battery, ...r.battery },
     inverter: { ...defaultSettings.inverter, ...r.inverter },
     car: { ...defaultSettings.car, ...r.car },
