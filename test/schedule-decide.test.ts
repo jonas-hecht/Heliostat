@@ -66,10 +66,17 @@ describe('decide', () => {
     carData: { pluggedIn: true, soc: 50, chargeLimitSoc: 80 },
     smart: noSmart,
     run: null,
+    manualTargetSoc: null,
     appStartedCharging: false,
     carCharging: false,
     surplusW: 0,
     ...p,
+  });
+
+  it('charge now uses max amps whatever the sun does, up to its target', () => {
+    const solar = { ...charging, smartEnabled: true };
+    expect(decide(input({ charging: solar, manualTargetSoc: 80 }))).toMatchObject({ mode: 'manual', charge: true, amps: 16 });
+    expect(decide(input({ charging: solar, manualTargetSoc: 50 }))).toMatchObject({ mode: 'smart-wait', charge: false });
   });
 
   it('is hands-off when nothing is enabled', () => {

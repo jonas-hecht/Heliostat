@@ -9,6 +9,8 @@ export interface DecideInput {
   carData: { pluggedIn: boolean | null; soc: number | null; chargeLimitSoc: number | null } | null;
   smart: SmartResult;
   run: ScheduleRun | null;
+  /** "Charge now" was requested: charge to this SoC. null = not requested. */
+  manualTargetSoc: number | null;
   /** Heliostat itself started the current charging (and therefore stops it when there is no demand). */
   appStartedCharging: boolean;
   /** The car is currently charging (as far as we know). */
@@ -17,7 +19,7 @@ export interface DecideInput {
 }
 
 /**
- * Combines min-SoC, schedule and smart charging into one decision. Independent modes are OR-ed;
+ * Combines charge-now, min-SoC, schedule and smart charging into one decision. Independent modes are OR-ed;
  * the highest requested current wins.
  */
 export function decide(input: DecideInput): CarDecision {
@@ -37,6 +39,9 @@ export function decide(input: DecideInput): CarDecision {
   }
 
   const demands: { mode: CarDecision['mode']; amps: number; reason: string }[] = [];
+  if (input.manualTargetSoc !== null && (soc === null || soc < input.manualTargetSoc)) {
+    demands.push({ mode: 'manual', amps: car.maxAmps, reason: `Charging to ${input.manualTargetSoc}% with ${car.maxAmps} A` });
+  }
   if (charging.minSoc > 0 && soc !== null && soc < charging.minSoc) {
     demands.push({ mode: 'min-soc', amps: car.maxAmps, reason: `Below minimum SoC (${soc}% < ${charging.minSoc}%)` });
   }

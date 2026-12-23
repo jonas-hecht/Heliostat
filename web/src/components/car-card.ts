@@ -1,5 +1,5 @@
 import { css, html, LitElement, nothing } from 'lit';
-import type { CarDecisionMode, CarState, ChargingSettings, Schedule, Settings } from '../../../shared/types.ts';
+import type { CarDecisionMode, CarState, ChargeLimitResult, ChargingSettings, Schedule, Settings } from '../../../shared/types.ts';
 import { store } from '../store.ts';
 import { ensureLogin, fmtAgo, fmtKwh, fmtPower, shared, toast } from '../styles.ts';
 
@@ -8,6 +8,7 @@ const DAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 const MODE_LABEL: Record<CarDecisionMode, string> = {
   idle: 'Idle',
   'hands-off': 'Not controlled',
+  manual: 'Charging now',
   'min-soc': 'Minimum SoC',
   schedule: 'Schedule',
   smart: 'Solar charging',
@@ -171,6 +172,11 @@ export class HsCarCard extends LitElement {
         grid-template-columns: repeat(3, 1fr);
         gap: 8px;
       }
+      .actions {
+        display: grid;
+        gap: 8px;
+        margin-top: 16px;
+      }
       .warnline {
         font-size: 12px;
         color: var(--warn-text);
@@ -180,13 +186,16 @@ export class HsCarCard extends LitElement {
 
   declare editing: Schedule | null;
   declare busy: boolean;
-  static properties = { editing: { state: true }, busy: { state: true } };
+  /** New charge limit the "wake up the car?" dialog is asking about. */
+  declare askWake: number | null;
+  static properties = { editing: { state: true }, busy: { state: true }, askWake: { state: true } };
   private unsub: (() => void) | null = null;
 
   constructor() {
     super();
     this.editing = null;
     this.busy = false;
+    this.askWake = null;
   }
 
   connectedCallback(): void {
@@ -211,17 +220,60 @@ export class HsCarCard extends LitElement {
     }
   }
 
-  private async setLimit(soc: number) {
+  /** Limit chosen: a sleeping car only gets it later, so offer to wake it. */
+  private async chooseLimit(soc: number) {
     if (!(await ensureLogin())) return;
+    const s = store.state;
+    const scheduleDecides = s?.car.scheduleLimit && s.carDecision.activeScheduleId; // applied after the schedule anyway
+    if (s?.car.sleep === 'asleep' && !scheduleDecides) {
+      this.askWake = soc;
+      await this.updateComplete;
+      this.renderRoot.querySelector('dialog')?.showModal();
+    } else {
+      await this.setLimit(soc, false);
+    }
+  }
+
+  private closeWakeDialog(wake?: boolean) {
+    const soc = this.askWake;
+    this.renderRoot.querySelector('dialog')?.close();
+    this.askWake = null;
+    if (soc !== null && wake !== undefined) void this.setLimit(soc, wake);
+  }
+
+  private renderWakeDialog(car: CarState) {
+    const soc = this.askWake;
+    if (soc === null) return nothing;
+    const charges = car.pluggedIn !== false && (car.soc === null || car.soc < soc);
+    return html`<dialog @cancel=${(e: Event) => { e.preventDefault(); this.closeWakeDialog(); }}>
+      <h3>Wake up the car and apply?</h3>
+      <div class="muted small">
+        The car is asleep.
+        ${charges
+          ? html`Waking it sets the limit to ${soc} % and <strong>charges to ${soc} % right away with full power</strong>, also from the grid.`
+          : html`Waking it sets the limit to ${soc} % right away.`}
+        Otherwise the limit is set when the car wakes up next.
+      </div>
+      <div class="actions">
+        <button class="primary" autofocus @click=${() => this.closeWakeDialog(true)}>${charges ? 'Wake up and charge' : 'Wake up and apply'}</button>
+        <button @click=${() => this.closeWakeDialog(false)}>Apply when it wakes up</button>
+        <button @click=${() => this.closeWakeDialog()}>Cancel</button>
+      </div>
+    </dialog>`;
+  }
+
+  private async setLimit(soc: number, wake: boolean) {
     this.busy = true;
     try {
-      const r = await store.api<{ applied: boolean; pending: boolean; afterSchedule?: boolean }>('car/charge-limit', { method: 'POST', body: { soc } });
+      const r = await store.api<ChargeLimitResult>('car/charge-limit', { method: 'POST', body: { soc, wake } });
       toast(
         r.applied
           ? `Charge limit set to ${soc} %`
           : r.afterSchedule
             ? `Charge limit ${soc} % will be set after the schedule`
-            : `Car is asleep – limit ${soc} % will be set when it wakes up`,
+            : r.waking
+              ? `Waking the car to set the limit to ${soc} %…`
+              : `Car is asleep – limit ${soc} % will be set when it wakes up`,
       );
     } catch (err) {
       toast(`Could not set the charge limit: ${(err as Error).message}`, 'error');
@@ -471,14 +523,14 @@ export class HsCarCard extends LitElement {
                   const el = e.target as HTMLSelectElement;
                   const want = Number(el.value);
                   el.value = String(limit); // reflect only after the server confirmed
-                  void this.setLimit(want);
+                  void this.chooseLimit(want);
                 }}
               >
                 ${limit === null ? html`<option selected>–</option>` : nothing}
                 ${limitOptions.map((v) => html`<option .selected=${v === limit} value=${v}>${v} %</option>`)}
               </select>
             </div>
-            ${this.renderSchedules(c)}
+            ${this.renderSchedules(c)} ${this.renderWakeDialog(car)}
           `
         : nothing}
     </div>`;

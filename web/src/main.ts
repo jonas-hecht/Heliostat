@@ -147,20 +147,6 @@ export class HsApp extends LitElement {
         margin: 0 auto;
         padding: 16px;
       }
-      dialog {
-        border: 1px solid var(--border);
-        border-radius: 16px;
-        background: var(--surface);
-        color: var(--text);
-        padding: 20px;
-        width: min(360px, calc(100vw - 32px));
-      }
-      dialog::backdrop {
-        background: rgb(0 0 0 / 0.4);
-      }
-      dialog h3 {
-        margin: 0 0 6px;
-      }
       dialog form {
         display: flex;
         flex-direction: column;

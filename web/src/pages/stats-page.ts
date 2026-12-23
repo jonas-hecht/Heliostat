@@ -6,6 +6,12 @@ import '../components/time-chart.ts';
 
 const CACHE_KEY = 'heliostat.stats.v1';
 
+/** Calendar days between then and today. */
+function daysSince(ts: number): number {
+  const day = (t: number) => new Date(t).setHours(0, 0, 0, 0);
+  return Math.max(0, Math.round((day(Date.now()) - day(ts)) / 86400_000)); // rounded: DST days have 23/25 h
+}
+
 export class HsStatsPage extends LitElement {
   static styles = [
     shared,
@@ -124,6 +130,20 @@ export class HsStatsPage extends LitElement {
     </div>`;
   }
 
+  private carTiles(s: StatsResponse) {
+    // `car` is missing in statistics cached by an older version
+    if (!s.car || (s.car.averageSoc === null && !store.settings?.car.enabled)) return nothing;
+    const { averageSoc, lastFullChargeAt: full } = s.car;
+    const days = full === null ? null : daysSince(full);
+    return html`${this.tile('Average car SoC', averageSoc === null ? '–' : `${Math.round(averageSoc)} %`, undefined, '--c-car')}
+    ${this.tile(
+      'Last 100 % charge of the car',
+      days === null ? '–' : days === 0 ? 'Today' : `${days} ${days === 1 ? 'day' : 'days'} ago`,
+      full === null ? 'None recorded' : fmtDate(full, { weekday: true }),
+      '--c-car',
+    )}`;
+  }
+
   /** Daily SoC min/max for the table view. */
   private socDaily(s: StatsResponse) {
     const days = new Map<string, { t: number; min: number; max: number }>();
@@ -167,6 +187,7 @@ export class HsStatsPage extends LitElement {
         ${this.tile('Feed-in revenue', fmtEur(t.exportRevenueEur))}
         ${this.tile('Net electricity cost', fmtEur(net), net < 0 ? 'Revenue exceeds cost' : undefined)}
         ${this.tile('Car charged', fmtKwh(t.carKwh, 0), undefined, '--c-car')}
+        ${this.carTiles(s)}
         ${this.tile('Home battery', fmtKwh(t.batteryChargeKwh, 0), `charged · ${fmtKwh(t.batteryDischargeKwh, 0)} discharged`, '--c-battery')}
         ${s.consumers.map((c) => this.tile(c.name, fmtKwh(c.kwh, 0), 'consumed (part of house)', '--c-plug'))}
       </div>

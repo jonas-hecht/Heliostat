@@ -136,7 +136,7 @@ export interface CarState {
   lastError: string | null;
 }
 
-export type CarDecisionMode = 'idle' | 'hands-off' | 'min-soc' | 'schedule' | 'smart' | 'smart-wait' | 'stopped';
+export type CarDecisionMode = 'idle' | 'hands-off' | 'manual' | 'min-soc' | 'schedule' | 'smart' | 'smart-wait' | 'stopped';
 
 export interface CarDecision {
   mode: CarDecisionMode;
@@ -206,6 +206,23 @@ export interface StatsResponse {
   };
   /** Home battery SoC history. t in ms. */
   soc: { t: number[]; soc: (number | null)[] };
+  car: {
+    /** Average of the last known car SoC over all recorded 15-minute slots. */
+    averageSoc: number | null;
+    /** When the car was last charged to 100 % (ms). */
+    lastFullChargeAt: number | null;
+  };
+}
+
+export interface ChargeLimitResult {
+  /** Set in the car. */
+  applied: boolean;
+  /** Queued until the car is awake. */
+  pending: boolean;
+  /** Set once the running schedule is over. */
+  afterSchedule?: boolean;
+  /** The car is being woken to apply the limit and charge. */
+  waking?: boolean;
 }
 
 // ---------------------------------------------------------------- logs

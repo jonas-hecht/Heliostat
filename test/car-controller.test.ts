@@ -398,3 +398,96 @@ describe('CarController – schedules raise the charge limit and restore it afte
   });
 });
 
+describe('CarController – wake the car, apply the limit and charge now', () => {
+  /** Car seen plugged in at 50 %, then asleep. */
+  async function asleep(charging: Partial<ChargingSettings> = {}) {
+    const t = setup(charging);
+    t.fake.sleep = 'awake';
+    await t.advance(20_000);
+    t.fake.sleep = 'asleep';
+    await t.advance(5 * 60_000);
+    expect(t.fake.wakingCalls()).toEqual([]);
+    return t;
+  }
+
+  it('wakes, sets the limit, charges with full power despite solar charging', async () => {
+    const t = await asleep({ smartEnabled: true });
+    t.fake.cs = { ...t.fake.cs, requestedAmps: 6 };
+    await expect(t.ctl.setChargeLimit(90, { wake: true })).resolves.toEqual({ applied: false, pending: true, waking: true });
+    await t.advance(3 * 60_000);
+    expect(t.fake.wakingCalls()).toEqual(['wake', 'limit:90', 'amps:16', 'start']);
+    expect(t.ctl.decision.mode).toBe('manual');
+
+    t.fake.cs = { ...t.fake.cs, soc: 90 };
+    await t.advance(60_000);
+    await t.advance(30 * 60_000);
+    expect(t.fake.wakingCalls()).toHaveLength(4);
+  });
+
+  it('does not start a car that starts by itself when the limit is raised', async () => {
+    const t = await asleep();
+    const orig = t.fake.setChargeLimit.bind(t.fake);
+    t.fake.setChargeLimit = async (p) => {
+      await orig(p);
+      t.fake.cs = { ...t.fake.cs, charging: true, chargingState: 'Charging' };
+    };
+    await t.ctl.setChargeLimit(90, { wake: true });
+    await t.advance(3 * 60_000);
+    expect(t.fake.wakingCalls()).toEqual(['wake', 'limit:90']);
+  });
+
+  it('counts as reached when the car completes slightly below the limit (cold battery), and as full charge at 100 %', async () => {
+    const t = await asleep();
+    await t.ctl.setChargeLimit(100, { wake: true });
+    await t.advance(3 * 60_000);
+    expect(t.ctl.lastFullChargeAt).toBeNull();
+    t.fake.cs = { ...t.fake.cs, soc: 98, charging: false, chargingState: 'Complete' };
+    await t.advance(10 * 60_000);
+    expect(t.ctl.lastFullChargeAt).toBeGreaterThan(0);
+    expect(t.fake.wakingCalls().filter((c) => c === 'start')).toHaveLength(1);
+  });
+
+  it('only applies the limit when the car is not plugged in or already above it', async () => {
+    for (const cs of [{ pluggedIn: false, chargingState: 'Disconnected' }, { soc: 95 }]) {
+      const t = await asleep();
+      t.fake.cs = { ...t.fake.cs, ...cs };
+      await t.ctl.setChargeLimit(90, { wake: true });
+      await t.advance(10 * 60_000);
+      expect(t.fake.wakingCalls()).toEqual(['wake', 'limit:90']);
+    }
+  });
+
+  it('respects charging being stopped in the car', async () => {
+    const t = await asleep();
+    await t.ctl.setChargeLimit(90, { wake: true });
+    await t.advance(3 * 60_000);
+    t.fake.cs = { ...t.fake.cs, charging: false, chargingState: 'Stopped' };
+    await t.advance(10 * 60_000);
+    expect(t.fake.wakingCalls().filter((c) => c === 'start')).toHaveLength(1);
+    expect(t.ctl.decision.charge).not.toBe(true);
+  });
+
+  it('gives up when the car cannot be woken; the limit stays queued', async () => {
+    const t = await asleep();
+    let wakes = 0;
+    t.fake.wakeUp = async () => {
+      wakes++;
+      throw new TeslaError('unreachable', 'context deadline exceeded');
+    };
+    await t.ctl.setChargeLimit(90, { wake: true });
+    await t.advance(30 * 60_000);
+    expect(wakes).toBe(3);
+    expect(t.ctl.state.pendingChargeLimitSoc).toBe(90);
+  });
+
+  it('gives up when the car does not start charging', async () => {
+    const t = await asleep();
+    t.fake.chargeStart = async () => {
+      t.fake.calls.push('start');
+      throw new TeslaError('command', 'unauthorized');
+    };
+    await t.ctl.setChargeLimit(90, { wake: true });
+    await t.advance(30 * 60_000);
+    expect(t.fake.calls.filter((c) => c === 'start')).toHaveLength(3);
+  });
+});

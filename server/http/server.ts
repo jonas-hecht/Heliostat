@@ -75,7 +75,7 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
 
   server.get('/api/settings', async (): Promise<Settings> => app.settings);
 
-  server.get('/api/stats', async () => statistics(app.db, app.settings.plugs));
+  server.get('/api/stats', async () => statistics(app.db, app.settings.plugs, app.car.lastFullChargeAt));
 
   server.get('/api/logs', async (req) => {
     const q = z
@@ -142,8 +142,8 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   });
 
   server.post('/api/car/charge-limit', { preHandler: requireAuth }, async (req) => {
-    const { soc } = z.object({ soc: z.number().int().min(50).max(100) }).parse(req.body);
-    return app.car.setChargeLimit(soc);
+    const { soc, wake } = z.object({ soc: z.number().int().min(50).max(100), wake: z.boolean().default(false) }).parse(req.body);
+    return app.car.setChargeLimit(soc, { wake });
   });
 
   server.post('/api/import/evcc', { preHandler: requireAuth }, async (req) => {

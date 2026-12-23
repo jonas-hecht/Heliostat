@@ -20,7 +20,8 @@ At the moment only the following externals are supported:
 - **Overview** – where the power comes from and where it goes, home battery (SoC, kWh, capacity), car status and
   charging control, smart plugs, today's totals.
 - **Statistics** – complete timeline: consumption (house/car), self-produced, grid import/export with cost and
-  feed-in revenue, car energy, plugs, home battery SoC history, energy per day. Every chart has a table view.
+  feed-in revenue, car energy, average car SoC, last 100 % charge of the car (useful for LFP batteries), plugs, home
+  battery SoC history, energy per day. Every chart has a table view.
 - **Log viewer** – logs since the last start (earlier runs on request), filter by level/source, full-text search, live tail.
 - **Settings** – prices, devices, timing; **import from evcc** (history + settings).
 - Works on phone and desktop; light/dark theme follows the device or is chosen per device in the header. Without a server connection the last known data is shown with a warning.
@@ -54,10 +55,11 @@ directory on start and then runs as the unprivileged `node` user (uid 1000). The
 
 ## How charging control works
 
-Three independent mechanisms; when several want to charge, the highest current wins.
+Four independent mechanisms; when several want to charge, the highest current wins.
 
 | Mechanism | When | Current |
 | --- | --- | --- |
+| **Charge now** | chosen when changing the charge limit of a sleeping car; until the limit is reached, the car is unplugged or charging is stopped in the car, or 12 h passed | max |
 | **Minimum SoC** | car SoC below the minimum, plugged in and **awake** (never wakes the car) | max |
 | **Schedule** | from the start time until the target SoC is reached, the car is unplugged, or 12 h passed | schedule's |
 | **Solar charging** (toggle) | surplus ≥ minimum charging power for the start delay | follows the surplus |
@@ -75,7 +77,9 @@ With solar charging **off** and no schedule/min-SoC demand, Heliostat does not i
 own when plugged in). Charging Heliostat started itself is stopped when the demand ends.
 
 **Charge limit**: the car's own limit is the single source of truth. Changing it in Heliostat changes it in the car –
-immediately if the car is awake, otherwise when it wakes up next (the car is not woken just for that).
+immediately if the car is awake. If it is asleep, Heliostat asks whether to wake it: then the limit is set and the car
+charges to it right away with full power (**charge now**, also from the grid and with solar charging on). Otherwise the
+limit is set when the car wakes up next.
 A **schedule** whose target SoC is above the car's limit raises the limit to the target while it runs. Once the
 schedule is over and the car has stopped charging, the previous limit is set again (when the car is awake next – it
 is not woken for that). A limit chosen in Heliostat meanwhile becomes the one restored afterwards; a limit changed in
@@ -99,7 +103,8 @@ Based on the proxy source and measurements on current Model 3 firmware:
   1. a schedule starts (once; a second attempt only if the first wake produced no data) – not if the car is already at
      the target SoC, and
   2. the solar charging threshold is reached (after the start delay) – only if the car was last seen plugged in and the
-     SoC is below the limit; at most once per 15 minutes.
+     SoC is below the limit; at most once per 15 minutes, and
+  3. you confirm it when changing the charge limit (up to three attempts).
 
 ### Unreliable devices
 
