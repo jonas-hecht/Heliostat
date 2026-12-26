@@ -279,6 +279,45 @@ describe('CarController – charging control while awake', () => {
     expect(t.fake.wakingCalls()).toEqual(['amps:16', 'start']);
   });
 
+  it('continues to the charge limit after min SoC when solar charging is off', async () => {
+    const t = setup({ minSoc: 50 });
+    t.fake.sleep = 'awake';
+    t.fake.cs = { ...t.fake.cs, soc: 35, chargeLimitSoc: 60 };
+    await t.advance(20_000);
+    expect(t.fake.wakingCalls()).toEqual(['start']);
+    t.fake.cs = { ...t.fake.cs, soc: 50 };
+    await t.advance(10 * 60_000);
+    expect(t.fake.wakingCalls()).toEqual(['start']);
+    expect(t.fake.cs.charging).toBe(true);
+    t.fake.cs = { ...t.fake.cs, soc: 60 };
+    await t.advance(10 * 60_000);
+    expect(t.fake.cs.chargingState).toBe('Complete');
+    expect(t.fake.wakingCalls()).toEqual(['start']);
+  });
+
+  it('stops after min SoC to wait for surplus when solar charging is on', async () => {
+    const t = setup({ minSoc: 50, smartEnabled: true });
+    t.fake.sleep = 'awake';
+    t.fake.cs = { ...t.fake.cs, soc: 35, chargeLimitSoc: 60 };
+    await t.advance(20_000);
+    t.fake.cs = { ...t.fake.cs, soc: 50 };
+    await t.advance(10 * 60_000);
+    expect(t.fake.wakingCalls().at(-1)).toBe('stop');
+  });
+
+  it('still stops at the schedule target when min SoC started the charging', async () => {
+    const schedules = [{ id: 's1', enabled: true, days: [0, 1, 2, 3, 4, 5, 6], time: '10:01', targetSoc: 55, amps: 10 }];
+    const t = setup({ minSoc: 50, schedules });
+    await t.advance(60_000);
+    t.fake.sleep = 'awake';
+    t.fake.cs = { ...t.fake.cs, soc: 35 };
+    await t.advance(60_000);
+    expect(t.fake.cs.charging).toBe(true);
+    t.fake.cs = { ...t.fake.cs, soc: 55 };
+    await t.advance(10 * 60_000);
+    expect(t.fake.wakingCalls().at(-1)).toBe('stop');
+  });
+
   it('follows the surplus, adjusting amps at most every 30 s', async () => {
     const t = setup({ smartEnabled: true, enableDelaySec: 0 });
     t.fake.sleep = 'awake';

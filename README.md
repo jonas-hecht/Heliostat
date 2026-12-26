@@ -79,7 +79,8 @@ Solar charging details:
 - Inverter offline: the current charging continues at minimum current for 5 minutes, then solar charging pauses.
 
 With solar charging **off** and no schedule/min-SoC demand, Heliostat does not interfere (e.g. the car charges on its
-own when plugged in). Charging Heliostat started itself is stopped when the demand ends.
+own when plugged in). Charging Heliostat started itself is stopped when the demand ends – except for minimum SoC: once
+that is reached, the car continues to its charge limit. With solar charging **on**, it waits for surplus instead.
 
 **Charge limit**: the car's own limit is the single source of truth. Changing it in Heliostat changes it in the car –
 immediately if the car is awake. If it is asleep, Heliostat asks whether to wake it: then the limit is set and the car

@@ -11,7 +11,7 @@ export interface DecideInput {
   run: ScheduleRun | null;
   /** "Charge now" was requested: charge to this SoC. null = not requested. */
   manualTargetSoc: number | null;
-  /** Heliostat itself started the current charging (and therefore stops it when there is no demand). */
+  /** Heliostat has to stop the current charging when there is no demand. */
   appStartedCharging: boolean;
   /** The car is currently charging (as far as we know). */
   carCharging: boolean;

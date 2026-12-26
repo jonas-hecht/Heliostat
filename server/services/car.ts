@@ -648,7 +648,9 @@ export class CarController {
         if (ok) {
           this.state.charging = true;
           this.state.requestedAmps = d.amps;
-          this.appStartedCharging = true;
+          // Minimum SoC is a floor, not a target: above it the car carries on to its own limit, as if it had started
+          // by itself. A running schedule has a target of its own to stop at.
+          this.appStartedCharging = d.mode !== 'min-soc' || this.run !== null;
           this.lastAmpsChangeAt = now;
           this.requestRead(PROXY_CACHE_MS + 2000);
         } else if (d.mode === 'manual' && this.manual) {
