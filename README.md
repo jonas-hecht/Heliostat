@@ -2,35 +2,22 @@
 
 An opinionated EVCC alternative with a simpler, more cohesive UI and configuration
 
-Notable features that EVCC (comparing with 0.321.0) does not have:
-- setting the charge limit of the car
+Notable features that EVCC (comparing to 0.321.0) does not have:
 - charging schedules (useful for weekly 100% charges for LFP batteries)
 - statistics for average car SOC and days since last 100% charge
-- reading the last known content on the page if the server is offline 
+- set the charge limit of the car directly (instead of an app-internal limit)
+- reading the last known content on the page if the server is offline (webworker, requires HTTPS with trusted cert)
 - control of regular consumers like a Shelly Plug (turn ON when above X home battery SOC)
 - notifications (using ntfy)
 - a system payoff statistic: an approximation when the solar income breaks even with the costs of installation
+- appropriate handling of devices with an unreliable network connection
 
 At the moment only the following externals are supported: 
 - **GoodWe ET hybrid inverter** (GW12K-ET-20 G2) with home battery, via Modbus TCP
-- **Tesla** controlled locally over Bluetooth via [TeslaBleHttpProxy](https://github.com/wimaha/TeslaBleHttpProxy) (≥ 2.5.0)
+- **Tesla** controlled locally over Bluetooth via [TeslaBleHttpProxy](https://github.com/wimaha/TeslaBleHttpProxy) (≥ 2.5.0) - tested using a 2026 Model 3 in practice
 - **Shelly plugs** (Plug M Gen3 / Gen2+ RPC, Gen1 Plug S auto-detected), e.g. for a heating rod
 
 ![Landing Page](/landing-page.png)
-
-## Features
-
-- **Overview** – where the power comes from and where it goes, home battery (SoC, kWh, capacity), car status and
-  charging control, smart plugs, today's totals.
-- **Statistics** – complete timeline: consumption (house/car), self-produced, grid import/export with cost and
-  feed-in revenue, car energy, average car SoC, last 100 % charge of the car (useful for LFP batteries), plugs, home
-  battery SoC history, energy per day, and when the system pays off. Every chart has a table
-  view.
-- **Notifications** on the phone via a self-hosted [ntfy](https://ntfy.sh) – schedule started, charging target reached, command not accepted by the car.
-- **Log viewer** – logs since the last start (earlier runs on request), filter by level/source, full-text search, live tail.
-- **Settings** – prices, devices, timing; **import from evcc** (history + settings).
-- Works on phone and desktop; light/dark theme follows the device or is chosen per device in the header. Without a server connection the last known data is shown with a warning.
-- Everybody on the network can read; everything that changes something requires the admin password.
 
 ## Running
 
@@ -38,10 +25,6 @@ At the moment only the following externals are supported:
 cp .env.example .env          # set HELIOSTAT_ADMIN_PASSWORD
 docker compose up -d --build
 ```
-
-Data (SQLite, embedded – no database server needed) lives in `./data`. The container fixes the ownership of that
-directory on start and then runs as the unprivileged `node` user (uid 1000). Then open the UI, log in, and either configure the devices under *Settings* or use
-*Settings → Import from evcc* (URL + evcc password; tick "Settings" to take over devices and prices).
 
 | Environment     | Default         | Meaning                                              |
 | --------------- | --------------- | ---------------------------------------------------- |
@@ -56,7 +39,7 @@ directory on start and then runs as the unprivileged `node` user (uid 1000). The
 - Only **one** Modbus client should poll the GoodWe WiFi dongle – disable the GoodWe meters in evcc (or stop evcc)
   before starting Heliostat.
 - The import is idempotent: run it again any time, data recorded by Heliostat itself is never overwritten.
-  CLI alternative: `EVCC_PASSWORD=… npm run import:evcc -- --url http://evcc.local` (server stopped).
+  CLI alternative: `EVCC_PASSWORD=… npm run import:evcc -- --url http://evcc.local`
 
 ## How charging control works
 
@@ -64,10 +47,10 @@ Four independent mechanisms; when several want to charge, the highest current wi
 
 | Mechanism | When | Current |
 | --- | --- | --- |
-| **Charge now** | chosen when changing the charge limit of a sleeping car; until the limit is reached, the car is unplugged or charging is stopped in the car, or 12 h passed | max |
+| **Charge now** | chosen when changing the charge limit of a sleeping car; until the limit is reached, the car is unplugged or charging is stopped in the car, or 12 hours have passed | max |
 | **Minimum SoC** | car SoC below the minimum, plugged in and **awake** (never wakes the car) | max |
-| **Schedule** | from the start time until the target SoC is reached, the car is unplugged, or 12 h passed | schedule's |
-| **Solar charging** (toggle) | surplus ≥ minimum charging power for the start delay | follows the surplus |
+| **Schedule** | from the start time until the target SoC is reached, the car is unplugged, or 12 hours have passed | schedule's |
+| **Solar charging** (toggle) | surplus ≥ minimum charging power for the start delay; until not enough surplus and configured home battery min threshold reached | follows the surplus |
 
 Solar charging details:
 
@@ -79,18 +62,14 @@ Solar charging details:
 - Inverter offline: the current charging continues at minimum current for 5 minutes, then solar charging pauses.
 
 With solar charging **off** and no schedule/min-SoC demand, Heliostat does not interfere (e.g. the car charges on its
-own when plugged in). Charging Heliostat started itself is stopped when the demand ends – except for minimum SoC: once
+own when plugged in). Charging processes Heliostat started itself is stopped when the demand ends – except for minimum SoC: once
 that is reached, the car continues to its charge limit. With solar charging **on**, it waits for surplus instead.
 
 **Charge limit**: the car's own limit is the single source of truth. Changing it in Heliostat changes it in the car –
-immediately if the car is awake. If it is asleep, Heliostat asks whether to wake it: then the limit is set and the car
-charges to it right away with full power (**charge now**, also from the grid and with solar charging on). Otherwise the
-limit is set when the car wakes up next.
+immediately if the car is awake.
+
 A **schedule** whose target SoC is above the car's limit raises the limit to the target while it runs. Once the
-schedule is over and the car has stopped charging, the previous limit is set again (when the car is awake next – it
-is not woken for that). A limit chosen in Heliostat meanwhile becomes the one restored afterwards; a limit changed in
-the Tesla app meanwhile is kept as it is. If the car refuses the new limit, the schedule charges up to the car's
-current limit.
+schedule is over and the car has stopped charging, the previous limit is set again.
 
 ### Sleep behaviour (Tesla)
 
@@ -104,7 +83,7 @@ Based on the proxy source and measurements on current Model 3 firmware:
 - Charge data (`vehicle_data`) is only read when the car is awake **and** needed: right after it woke up or the charge
   port changed, every 30 s while charging, and before acting. Otherwise no reads – the car falls asleep about 1–2 minutes
   after the last read. Regular reads every ≤ 1 min would keep it awake forever.
-- Every command wakes the car, so commands are only sent to an awake car (sleep state re-checked right before a start).
+- Every command wakes the car, so commands are only sent to an awake car
 - The car is **only woken** when
   1. a schedule starts (once; a second attempt only if the first wake produced no data) – not if the car is already at
      the target SoC, and
@@ -185,11 +164,6 @@ server/
 shared/types.ts                                           – API types used by server and UI
 web/                                                      – Lit UI
 ```
-
-### Offline view (HTTPS)
-
-The UI keeps the last received data in the browser. To also *open* the page while Heliostat is down, the browser
-needs the service worker, which only runs over HTTPS with a certificate the browser trusts.
 
 ## Security
 

@@ -1,5 +1,6 @@
 import { css, html, LitElement, nothing } from 'lit';
 import type { LogEntry, LogLevel } from '../../../shared/types.ts';
+import { groupRepeats } from '../log-groups.ts';
 import { store } from '../store.ts';
 import { fmtDateTime, shared } from '../styles.ts';
 
@@ -60,6 +61,17 @@ export class HsLogsPage extends LitElement {
       }
       .e .msg {
         word-break: break-word;
+      }
+      .e .count {
+        display: inline-block;
+        margin-right: 4px;
+        padding: 0 7px;
+        border: 1px solid var(--border-strong);
+        border-radius: 999px;
+        font-weight: 700;
+      }
+      .e .since {
+        color: var(--text-2);
       }
       .e .data {
         grid-column: 1 / -1;
@@ -236,12 +248,15 @@ export class HsLogsPage extends LitElement {
         ${this.entries.length === 0 && !this.loading
           ? html`<div class="muted">No log entries${this.allRuns ? '' : ' since the last start'}.</div>`
           : nothing}
-        ${this.entries.map(
-          (e) => html`<div class="e">
+        ${groupRepeats(this.entries).map(
+          ({ latest: e, count, firstTs }) => html`<div class="e">
             <span class="ts">${fmtDateTime(e.ts, true)}</span>
             <span class="lvl ${e.level}">${e.level}</span>
             <span class="src">${e.source}</span>
-            <span class="msg">${e.message}</span>
+            <span class="msg"
+              >${count > 1 ? html`<span class="count">${count}×</span>` : nothing} ${e.message}
+              ${count > 1 ? html`<span class="since">(since ${fmtDateTime(firstTs, true)})</span>` : nothing}</span
+            >
             ${e.data !== undefined ? html`<span class="data">${JSON.stringify(e.data)}</span>` : nothing}
           </div>`,
         )}
