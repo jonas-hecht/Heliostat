@@ -117,14 +117,17 @@ export interface InverterState {
   consumptionW: number | null;
 }
 
+/** refused: in range, but the car accepts no (further) BLE connection. failed: any other BLE problem. */
+export type CarLink = 'ok' | 'out-of-range' | 'refused' | 'failed';
+
 export type CarSleepState = 'awake' | 'asleep' | 'unknown';
 
 export interface CarState {
   configured: boolean;
   /** Whether the BLE proxy answered the last request. */
   proxyReachable: boolean;
-  /** Whether the car is in BLE range (as far as we know). */
-  inRange: boolean | null;
+  /** BLE connection to the car at the last attempt. null = not tried yet. */
+  link: CarLink | null;
   sleep: CarSleepState;
   pluggedIn: boolean | null;
   charging: boolean | null;

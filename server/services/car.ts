@@ -3,7 +3,7 @@ import { decide, RESUME_DELTA } from '../control/decide.ts';
 import { MAX_RUN_MS, runEnded, startsBetween, type ScheduleRun } from '../control/schedule.ts';
 import { computeSurplus, SmartCharger, type SiteSnapshot, type SmartResult } from '../control/smart.ts';
 import type { BodyControllerState, ChargeState, ClosureState } from '../devices/tesla.ts';
-import { TeslaBleProxy, TeslaError } from '../devices/tesla.ts';
+import { linkProblem, TeslaBleProxy, TeslaError } from '../devices/tesla.ts';
 import { errMsg, type Logger } from '../log.ts';
 import { ConnectionLog } from './connection-log.ts';
 
@@ -169,7 +169,7 @@ export class CarController {
     this.state = {
       configured: false,
       proxyReachable: false,
-      inRange: null,
+      link: null,
       sleep: 'unknown',
       pluggedIn: null,
       charging: null,
@@ -470,13 +470,13 @@ export class CarController {
       const bcs = await v.bodyControllerState();
       const prevSleep = this.state.sleep;
       const prevPort = this.chargePort;
-      if (!this.state.proxyReachable || this.state.inRange === false) {
+      if (!this.state.proxyReachable || (this.state.link ?? 'ok') !== 'ok') {
         if (this.bleSeen) this.connLog.restored('Car reachable via BLE again');
         else this.log.info('Car reachable via BLE');
       }
       this.bleSeen = true;
       this.state.proxyReachable = true;
-      this.state.inRange = true;
+      this.state.link = 'ok';
       this.state.lastSleepCheck = now;
       this.state.lastError = null;
       this.state.sleep = bcs.sleep;
@@ -510,9 +510,9 @@ export class CarController {
       const kind = err instanceof TeslaError ? err.kind : 'proxy';
       const outOfRange = /not in range|deadline exceeded|failed to scan/i.test(msg);
       if (kind === 'unreachable' && !(err instanceof TeslaError && /proxy not reachable/.test(err.message))) {
-        if (this.state.inRange !== false) this.connLog.lost(`Car not reachable via BLE: ${msg}`, now);
+        if ((this.state.link ?? 'ok') === 'ok') this.connLog.lost(`Car not reachable via BLE: ${msg}`, now);
         else this.connLog.stillLost(now);
-        this.state.inRange = false;
+        this.state.link = linkProblem(msg);
         this.state.proxyReachable = true;
       } else {
         if (this.state.proxyReachable) this.connLog.lost(`BLE proxy error: ${msg}`, now);

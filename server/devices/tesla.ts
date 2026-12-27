@@ -8,6 +8,8 @@
  * So: only send commands when the car is known to be awake, or when waking is intended.
  */
 
+import type { CarLink } from '../../shared/types.ts';
+
 export type SleepStatus = 'awake' | 'asleep' | 'unknown';
 export type ClosureState = 'closed' | 'open' | 'ajar' | 'unknown';
 
@@ -166,6 +168,14 @@ export function classify(reason: string): 'asleep' | 'unreachable' | 'proxy' | '
   }
   if (r.startsWith('failed to') || r.includes('could not execute')) return 'command';
   return 'proxy';
+}
+
+/** What an 'unreachable' error says about the BLE connection to the car. */
+export function linkProblem(reason: string): Exclude<CarLink, 'ok'> {
+  if (/maximum number of BLE devices/i.test(reason)) return 'refused';
+  // While the car is away, the proxy often runs into its own timeout before it can say "not in range".
+  if (/not in range|^(failed to get body controller state: )?context deadline exceeded$/i.test(reason)) return 'out-of-range';
+  return 'failed';
 }
 
 export function parseChargeState(cs: Record<string, unknown>): ChargeState {

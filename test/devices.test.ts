@@ -2,7 +2,7 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ModbusException, ModbusTcpClient, RegisterBlock } from '../server/devices/modbus.ts';
 import { ShellyPlug } from '../server/devices/shelly.ts';
-import { classify, parseChargeState, TeslaBleProxy } from '../server/devices/tesla.ts';
+import { classify, linkProblem, parseChargeState, TeslaBleProxy } from '../server/devices/tesla.ts';
 import { nullLogger, type Logger } from '../server/log.ts';
 import { desiredPlugState, PlugService } from '../server/services/plugs.ts';
 
@@ -133,6 +133,14 @@ describe('Tesla BLE proxy client', () => {
     expect(classify('Vehicle is not in range: ble: failed to scan for X: context deadline exceeded')).toBe('unreachable');
     expect(classify('failed to perform handshake with vehicle (B): x')).toBe('unreachable');
     expect(classify('failed to set charge limit to 80 %: unauthorized')).toBe('command');
+  });
+
+  it('tells "not in range" from other BLE problems', () => {
+    expect(linkProblem('Vehicle is not in range: ble: failed to scan for X: context deadline exceeded')).toBe('out-of-range');
+    expect(linkProblem('failed to get body controller state: context deadline exceeded')).toBe('out-of-range');
+    expect(linkProblem('failed to connect to vehicle (A): the vehicle is already connected to the maximum number of BLE devices')).toBe('refused');
+    expect(linkProblem("failed to connect to vehicle (A): ble: failed to scan for X: skt: can't read hci socket: broken pipe")).toBe('failed');
+    expect(linkProblem('failed to perform handshake with vehicle (B): context deadline exceeded')).toBe('failed');
   });
 
   it('reads body_controller_state (snake_case JSON) and maps HTTP 503 errors', async () => {

@@ -1,7 +1,7 @@
 import { css, html, LitElement, nothing } from 'lit';
 import type { CarDecisionMode, CarState, ChargeLimitResult, ChargingSettings, Schedule, Settings } from '../../../shared/types.ts';
 import { store } from '../store.ts';
-import { ensureLogin, fmtAgo, fmtKwh, fmtPower, shared, toast } from '../styles.ts';
+import { ensureLogin, fmtAgo, fmtKwh, fmtPower, LINK_LABEL, shared, toast } from '../styles.ts';
 
 const DAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 
@@ -298,7 +298,7 @@ export class HsCarCard extends LitElement {
     const car = store.state?.car;
     if (!car) return nothing;
     if (!car.proxyReachable) return html`<span class="chip bad" title=${car.lastError ?? ''}>BLE proxy offline</span>`;
-    if (car.inRange === false) return html`<span class="chip warn" title=${car.lastError ?? ''}>not in range</span>`;
+    if (car.link && car.link !== 'ok') return html`<span class="chip warn" title=${car.lastError ?? ''}>${LINK_LABEL[car.link]}</span>`;
     if (car.sleep === 'asleep') return html`<span class="chip">asleep</span>`;
     if (car.sleep === 'awake') return html`<span class="chip good">awake</span>`;
     return html`<span class="chip">unknown</span>`;
@@ -391,9 +391,12 @@ export class HsCarCard extends LitElement {
     </div>`;
   }
 
-  /** Error to show in the status box (proxy/range problems are already shown as a chip). */
+  /** Error to show in the status box (proxy offline / not in range are already shown as a chip). */
   private errorLine(car: CarState): string | null {
-    return car.lastError && car.proxyReachable && car.inRange !== false ? car.lastError : null;
+    if (!car.lastError || !car.proxyReachable || car.link === 'out-of-range') return null;
+    return car.link === 'refused'
+      ? 'The car is in range but accepts no further Bluetooth connection. Usually too many phones or watches are connected to it; if none are nearby, restart the BLE proxy.'
+      : car.lastError;
   }
 
   render() {

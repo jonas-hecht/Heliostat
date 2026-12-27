@@ -1,7 +1,7 @@
 import { css, html, LitElement, nothing } from 'lit';
 import type { EvccImportResult, PlugSettings, Settings } from '../../../shared/types.ts';
 import { store } from '../store.ts';
-import { ensureLogin, fmtAgo, fmtDate, shared, toast } from '../styles.ts';
+import { ensureLogin, fmtAgo, fmtDate, LINK_LABEL, shared, toast } from '../styles.ts';
 
 type Path = (string | number)[];
 
@@ -340,7 +340,7 @@ export class HsSettingsPage extends LitElement {
         </h2>
         ${car?.configured
           ? html`<div class="status ${car.proxyReachable ? 'muted' : 'error'}">
-              ${car.proxyReachable ? `Proxy reachable · car ${car.inRange === false ? 'not in range' : car.sleep}` : `Proxy not reachable${car.lastError ? ` – ${car.lastError}` : ''}`}
+              ${car.proxyReachable ? `Proxy reachable · car ${car.link && car.link !== 'ok' ? LINK_LABEL[car.link] : car.sleep}` : `Proxy not reachable${car.lastError ? ` – ${car.lastError}` : ''}`}
             </div>`
           : nothing}
         <div class="fields">

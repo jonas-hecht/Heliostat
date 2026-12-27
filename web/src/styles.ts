@@ -1,3 +1,4 @@
+import type { CarLink } from '../../shared/types.ts';
 import { css } from 'lit';
 
 /** Design tokens live in index.html (:root). This is the shared component styling. */
@@ -236,6 +237,12 @@ export function fmtClock(ts: number, seconds = false): string {
 }
 
 /** Date and time. */
+export const LINK_LABEL: Record<Exclude<CarLink, 'ok'>, string> = {
+  'out-of-range': 'not in range',
+  refused: 'refuses connection',
+  failed: 'not reachable',
+};
+
 export function fmtDateTime(ts: number, seconds = false): string {
   return new Date(ts).toLocaleString(undefined, { ...DATE, ...CLOCK, ...(seconds ? { second: '2-digit' } : {}) });
 }
