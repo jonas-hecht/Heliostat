@@ -47,12 +47,12 @@ describe('schedules', () => {
   it('runEnded handles target, unplug, timeout and removal', () => {
     const run = { scheduleId: 's1', startedAt: 0, targetSoc: 80, amps: 10, sawPluggedIn: true };
     const s = [sched()];
-    expect(runEnded(run, 1000, s, { soc: 80, pluggedIn: true, fresh: true })).toBe('target-reached');
-    expect(runEnded(run, 1000, s, { soc: 80, pluggedIn: true, fresh: false })).toBeNull();
-    expect(runEnded(run, 1000, s, { soc: 50, pluggedIn: false, fresh: true })).toBe('unplugged');
-    expect(runEnded({ ...run, sawPluggedIn: false }, 1000, s, { soc: 50, pluggedIn: false, fresh: true })).toBeNull();
-    expect(runEnded(run, MAX_RUN_MS + 1, s, { soc: 50, pluggedIn: true, fresh: true })).toBe('timeout');
-    expect(runEnded(run, 1000, [], { soc: 50, pluggedIn: true, fresh: true })).toBe('schedule-removed');
+    expect(runEnded(run, 1000, s, { reached: true, pluggedIn: true, fresh: true })).toBe('target-reached');
+    expect(runEnded(run, 1000, s, { reached: true, pluggedIn: true, fresh: false })).toBeNull();
+    expect(runEnded(run, 1000, s, { reached: false, pluggedIn: false, fresh: true })).toBe('unplugged');
+    expect(runEnded({ ...run, sawPluggedIn: false }, 1000, s, { reached: false, pluggedIn: false, fresh: true })).toBeNull();
+    expect(runEnded(run, MAX_RUN_MS + 1, s, { reached: false, pluggedIn: true, fresh: true })).toBe('timeout');
+    expect(runEnded(run, 1000, [], { reached: false, pluggedIn: true, fresh: true })).toBe('schedule-removed');
   });
 });
 
@@ -64,6 +64,7 @@ describe('decide', () => {
     charging,
     car,
     carData: { pluggedIn: true, soc: 50, chargeLimitSoc: 80 },
+    limitReached: false,
     smart: noSmart,
     run: null,
     manualTargetSoc: null,
@@ -89,11 +90,17 @@ describe('decide', () => {
 
   it('does nothing when the car is not plugged in or at its limit', () => {
     expect(decide(input({ carData: { pluggedIn: false, soc: 10, chargeLimitSoc: 80 }, charging: { ...charging, minSoc: 20 } })).charge).toBeNull();
-    expect(decide(input({ carData: { pluggedIn: true, soc: 80, chargeLimitSoc: 80 }, charging: { ...charging, minSoc: 90 } })).charge).toBeNull();
+    expect(decide(input({ limitReached: true, carData: { pluggedIn: true, soc: 80, chargeLimitSoc: 80 }, charging: { ...charging, minSoc: 90 } })).charge).toBeNull();
   });
 
   it('min SoC charges with max amps regardless of smart mode', () => {
     expect(decide(input({ charging: { ...charging, minSoc: 60 } }))).toMatchObject({ mode: 'min-soc', charge: true, amps: 16 });
+  });
+
+  it('min SoC starts 3 % below, but then charges all the way', () => {
+    const at = (soc: number, carCharging: boolean) =>
+      decide(input({ charging: { ...charging, minSoc: 50 }, carData: { pluggedIn: true, soc, chargeLimitSoc: 80 }, carCharging })).mode;
+    expect([at(48, false), at(47, false), at(49, true), at(50, true)]).toEqual(['hands-off', 'min-soc', 'min-soc', 'hands-off']);
   });
 
   it('schedule charges with its amps (clamped to the car limits)', () => {

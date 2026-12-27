@@ -37,7 +37,7 @@ class FakeCar implements CarVehicle {
     this.calls.push('read');
     if (this.sleep === 'asleep') throw new TeslaError('asleep', 'vehicle is sleeping');
     // like the real car: charging ends at the charge limit
-    if (this.cs.charging && this.cs.soc >= this.cs.chargeLimitSoc) this.cs = { ...this.cs, charging: false, chargingState: 'Complete' };
+    if (this.cs.charging && this.cs.soc + this.usableGap >= this.cs.chargeLimitSoc) this.cs = { ...this.cs, charging: false, chargingState: 'Complete' };
     const amps = this.cs.charging ? this.cs.requestedAmps : 0;
     return { ...this.cs, actualAmps: amps, powerW: amps * 690 };
   }
@@ -49,6 +49,8 @@ class FakeCar implements CarVehicle {
     this.cmd('wake');
   }
   failLimit = false;
+  /** How far the usable SoC stays below the SoC the car compares with its limit. */
+  usableGap = 0;
 
   async chargeStart() {
     this.cmd('start');
@@ -588,5 +590,118 @@ describe('CarController – notifications', () => {
     t.fake.failLimit = true;
     await t.advance(60 * 60_000);
     expect(t.types()).toEqual(['schedule-started']);
+  });
+});
+
+describe('CarController – car is full slightly below its limit', () => {
+  const full = async (charging: Partial<ChargingSettings>, startAt?: number) => {
+    const t = setup(charging, startAt);
+    t.fake.usableGap = 1;
+    t.fake.sleep = 'awake';
+    t.fake.cs = { ...t.fake.cs, soc: 49, chargeLimitSoc: 50, charging: true, chargingState: 'Charging' };
+    t.setPlant(0, 500);
+    await t.advance(60_000);
+    expect(t.fake.cs.chargingState).toBe('Complete');
+    t.fake.calls = [];
+    return t;
+  };
+  const starts = (t: ReturnType<typeof setup>) => t.fake.calls.filter((c) => c === 'start').length;
+
+  it('does not restart for min SoC', async () => {
+    const t = await full({ minSoc: 50 });
+    await t.advance(30 * 60_000);
+    expect(t.fake.wakingCalls()).toEqual([]);
+  });
+
+  it('neither restarts nor wakes the car for solar surplus', async () => {
+    const t = await full({ smartEnabled: true, enableDelaySec: 60 });
+    t.setPlant(9000, 500);
+    await t.advance(30 * 60_000);
+    t.fake.sleep = 'asleep';
+    await t.advance(2 * 3600_000);
+    expect(t.fake.wakingCalls()).toEqual([]);
+  });
+
+  it('charges again once the SoC has really dropped, but only once if the car disagrees', async () => {
+    const t = await full({ minSoc: 50 });
+    t.fake.cs = { ...t.fake.cs, soc: 46 };
+    t.fake.usableGap = 4;
+    t.fake.sleep = 'asleep';
+    await t.advance(60_000);
+    t.fake.sleep = 'awake';
+    await t.advance(30 * 60_000);
+    expect(starts(t)).toBe(1);
+  });
+
+  it('does not keep trying when the car refuses to start because it is complete', async () => {
+    const t = await full({ minSoc: 50 });
+    t.fake.cs = { ...t.fake.cs, soc: 46 };
+    t.fake.chargeStart = async () => {
+      t.fake.calls.push('start');
+      throw new TeslaError('command', 'could not execute command: complete');
+    };
+    t.fake.sleep = 'asleep';
+    await t.advance(60_000);
+    t.fake.sleep = 'awake';
+    await t.advance(30 * 60_000);
+    expect(starts(t)).toBe(1);
+  });
+
+  it('charges when the limit is raised', async () => {
+    const t = await full({ minSoc: 60 });
+    await t.ctl.setChargeLimit(70);
+    await t.advance(60_000);
+    expect(t.fake.cs.charging).toBe(true);
+  });
+
+  it('charges for a schedule with a higher target', async () => {
+    const at = new Date(2026, 11, 19, 10, 0).getTime();
+    const t = await full({ schedules: [{ id: 's1', enabled: true, days: [1, 2, 3, 4, 5, 6, 7], time: '10:05', targetSoc: 80, amps: 10 }] }, at);
+    await t.advance(10 * 60_000);
+    expect(t.fake.wakingCalls()).toEqual(['limit:80', 'amps:10', 'start']);
+    expect(t.fake.cs.charging).toBe(true);
+  });
+
+  it('ends a schedule whose target is already reached, without waking or news', async () => {
+    const at = new Date(2026, 11, 19, 10, 0).getTime();
+    const t = await full({ schedules: [{ id: 's1', enabled: true, days: [1, 2, 3, 4, 5, 6, 7], time: '10:30', targetSoc: 50, amps: 10 }] }, at);
+    t.fake.sleep = 'asleep';
+    await t.advance(60 * 60_000);
+    expect(t.fake.wakingCalls()).toEqual([]);
+    expect(t.types()).not.toContain('target-reached');
+    t.fake.sleep = 'awake';
+    await t.advance(5 * 60_000);
+    expect(t.ctl.decision.activeScheduleId).toBeNull();
+    expect(t.types()).not.toContain('target-reached');
+  });
+
+  it('ends "charge now" when there is nothing to charge', async () => {
+    const t = await full({});
+    await t.ctl.setChargeLimit(50, { wake: true });
+    await t.advance(3 * 60_000);
+    expect(starts(t)).toBe(0);
+    t.fake.cs = { ...t.fake.cs, soc: 48 };
+    t.fake.sleep = 'asleep';
+    await t.advance(3600_000);
+    expect(t.fake.wakingCalls()).toEqual(['limit:50']);
+  });
+
+  it('does not flip between min SoC and waiting for surplus', async () => {
+    const t = setup({ minSoc: 50, smartEnabled: true });
+    t.fake.sleep = 'awake';
+    t.fake.cs = { ...t.fake.cs, soc: 45 };
+    t.setPlant(0, 500);
+    await t.advance(60_000);
+    expect(t.fake.cs.charging).toBe(true);
+    for (let i = 0; i < 5; i++) {
+      t.fake.cs = { ...t.fake.cs, soc: 50 };
+      await t.advance(10 * 60_000);
+      t.fake.sleep = 'asleep';
+      await t.advance(60_000);
+      t.fake.cs = { ...t.fake.cs, soc: 49 };
+      t.fake.sleep = 'awake';
+      await t.advance(5 * 60_000);
+    }
+    expect(starts(t)).toBe(1);
   });
 });

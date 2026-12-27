@@ -65,12 +65,12 @@ export function runEnded(
   run: ScheduleRun,
   nowMs: number,
   schedules: Schedule[],
-  car: { soc: number | null; pluggedIn: boolean | null; fresh: boolean },
+  car: { reached: boolean; pluggedIn: boolean | null; fresh: boolean },
 ): RunEnd {
   const sched = schedules.find((s) => s.id === run.scheduleId);
   if (!sched || !sched.enabled) return 'schedule-removed';
   if (nowMs - run.startedAt > MAX_RUN_MS) return 'timeout';
-  if (car.fresh && car.soc !== null && car.soc >= run.targetSoc) return 'target-reached';
+  if (car.fresh && car.reached) return 'target-reached';
   if (car.fresh && car.pluggedIn === false && run.sawPluggedIn) return 'unplugged';
   return null;
 }

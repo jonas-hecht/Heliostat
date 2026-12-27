@@ -499,7 +499,7 @@ export class HsCarCard extends LitElement {
             <div class="control">
               <div class="label">
                 <div>Minimum SoC</div>
-                <div class="muted small">Below this, charge with full power whenever plugged in and awake.</div>
+                <div class="muted small">Charges with full power up to this when at least 3 % below it, plugged in and awake.</div>
               </div>
               <select ?disabled=${this.busy} @change=${(e: Event) => void this.patchCharging({ minSoc: Number((e.target as HTMLSelectElement).value) })}>
                 ${[0, 10, 20, 30, 40, 50, 60, 70, 80].map((v) => html`<option .selected=${v === c.minSoc} value=${v}>${v === 0 ? 'off' : `${v} %`}</option>`)}

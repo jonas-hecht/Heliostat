@@ -1,5 +1,5 @@
 import type { AppNotification, CarDecision, CarSettings, CarState, ChargeLimitResult, ChargingSettings } from '../../shared/types.ts';
-import { decide } from '../control/decide.ts';
+import { decide, RESUME_DELTA } from '../control/decide.ts';
 import { MAX_RUN_MS, runEnded, startsBetween, type ScheduleRun } from '../control/schedule.ts';
 import { computeSurplus, SmartCharger, type SiteSnapshot, type SmartResult } from '../control/smart.ts';
 import type { BodyControllerState, ChargeState, ClosureState } from '../devices/tesla.ts';
@@ -53,6 +53,12 @@ interface ManualCharge {
 /** `shownInApp`: the page that caused the notification already shows the problem itself. */
 export type Notify = (n: AppNotification, opts: { shownInApp: boolean }) => void;
 
+/** The car reported "Complete": its limit and SoC at that time. */
+interface CompletedCharge {
+  limit: number;
+  soc: number;
+}
+
 /** Persisted between restarts. */
 export interface CarPersisted {
   car: Partial<CarState>;
@@ -62,6 +68,7 @@ export interface CarPersisted {
   lastScheduleCheck: number;
   lastSmartWake: number;
   manual?: ManualCharge | null;
+  completed?: CompletedCharge | null;
   lastFullChargeAt?: number | null;
 }
 
@@ -106,6 +113,7 @@ export class CarController {
   private appStartedCharging = false;
   private run: ScheduleRun | null = null;
   private manual: ManualCharge | null = null;
+  private completed: CompletedCharge | null = null;
   private lastScheduleCheck: number;
   private lastSmartWake = 0;
   private lastScheduleWake = 0;
@@ -190,6 +198,7 @@ export class CarController {
     this.lastScheduleCheck = p?.lastScheduleCheck ?? this.now();
     this.lastSmartWake = p?.lastSmartWake ?? 0;
     this.manual = p?.manual ?? null;
+    this.completed = p?.completed ?? null;
     this.lastFullChargeAt = p?.lastFullChargeAt ?? null;
   }
 
@@ -242,7 +251,7 @@ export class CarController {
   async setChargeLimit(percent: number, opts: { wake?: boolean } = {}): Promise<ChargeLimitResult> {
     if (!this.vehicle) throw new Error('No car configured');
     // the new limit is already reached: nothing left to charge now
-    if (this.manual && this.state.soc !== null && this.state.soc >= percent) this.manual = null;
+    if (this.manual && this.reached(percent)) this.manual = null;
     if (this.state.scheduleLimit) {
       const waking = opts.wake === true && !this.run; // a running schedule decides itself about charging
       this.state.scheduleLimit = { ...this.state.scheduleLimit, restoreTo: percent, requested: true };
@@ -340,18 +349,21 @@ export class CarController {
     if (this.run) {
       const fresh = this.dataFresh(now);
       if (fresh && this.state.pluggedIn) this.run.sawPluggedIn = true;
-      if (fresh && this.state.soc !== null && this.state.soc < this.run.targetSoc) this.run.sawBelowTarget = true;
-      const end = runEnded(this.run, now, this.charging.schedules, { soc: this.state.soc, pluggedIn: this.state.pluggedIn, fresh });
+      const reached = this.reached(this.run.targetSoc);
+      if (fresh && this.state.soc !== null && !reached) this.run.sawBelowTarget = true;
+      const end = runEnded(this.run, now, this.charging.schedules, { reached, pluggedIn: this.state.pluggedIn, fresh });
       if (end) this.endRun(end);
     }
     if (this.manual) this.checkManual(this.manual, now);
 
     // 5) smart charging & decision
     const { surplusW, smart } = this.evaluateSmart(now);
+    const limit = this.effectiveLimit();
     this.decision = decide({
       charging: this.charging,
       car: this.carSettings,
-      carData: this.state.lastDataUpdate === null ? null : { ...this.state, chargeLimitSoc: this.effectiveLimit() },
+      carData: this.state.lastDataUpdate === null ? null : { ...this.state, chargeLimitSoc: limit },
+      limitReached: this.reached(limit),
       smart,
       run: this.run,
       manualTargetSoc: this.manual ? this.normalLimit() : null,
@@ -378,6 +390,17 @@ export class CarController {
     return Math.max(limit, run.targetSoc);
   }
 
+  /**
+   * Whether charging to `target` would achieve nothing. The car compares its limit with a SoC that can be higher than
+   * the usable one we get (cold battery), so once it says "Complete", that counts until the SoC has really dropped.
+   */
+  private reached(target: number | null): boolean {
+    const { soc } = this.state;
+    if (soc === null || target === null) return false;
+    if (soc >= target) return true;
+    return this.completed !== null && target <= this.completed.limit && soc > this.completed.soc - RESUME_DELTA;
+  }
+
   /** The user's own limit: what the car charges to unless a schedule raised it. */
   private normalLimit(): number | null {
     return this.state.pendingChargeLimitSoc ?? this.state.scheduleLimit?.restoreTo ?? this.state.chargeLimitSoc;
@@ -399,7 +422,7 @@ export class CarController {
     } else if (pluggedIn === false) {
       this.log.info('Charge now: car is not plugged in');
       this.manual = null;
-    } else if (soc !== null && limit !== null && soc >= limit) {
+    } else if (this.reached(limit)) {
       this.manual = null;
       if (m.sawCharging) this.notifyTargetReached(soc);
     } else if (now - m.startedAt > MAX_RUN_MS) {
@@ -424,7 +447,7 @@ export class CarController {
     const { soc, pluggedIn } = this.state;
     const name = this.carSettings.name;
     let body: string;
-    if (soc !== null && soc >= run.targetSoc) body = `${name} is already at ${soc}% (target ${run.targetSoc}%).`;
+    if (this.reached(run.targetSoc)) body = `${name} is already at ${soc}% (target ${run.targetSoc}%).`;
     else if (pluggedIn === false) body = `${name} is not plugged in. Plug it in to charge to ${run.targetSoc}%.`;
     else body = `Charging ${name} ${soc === null ? '' : `from ${soc}% `}to ${run.targetSoc}% with ${run.amps} A.`;
     this.notify({ type: 'schedule-started', title: 'Schedule started', body }, { shownInApp: false });
@@ -554,7 +577,10 @@ export class CarController {
       if (this.state.pendingChargeLimitSoc === cs.chargeLimitSoc) this.state.pendingChargeLimitSoc = null;
       if (!stale) {
         if (this.manual && cs.charging) this.manual.sawCharging = true;
-        if (cs.chargingState === 'Complete' && (wasCharging || this.appStartedCharging)) {
+        const finished = cs.chargingState === 'Complete' && (wasCharging || this.appStartedCharging);
+        if (cs.chargingState !== 'Complete') this.completed = null;
+        else if (finished || !this.completed) this.completed = { limit: cs.chargeLimitSoc, soc: finished ? cs.soc : cs.chargeLimitSoc };
+        if (finished) {
           this.chargingCompleted(cs);
         } else if (cs.chargingState === 'Stopped' && wasCharging && this.manual?.sawCharging) {
           this.log.info('Charge now: charging was stopped in the car');
@@ -653,9 +679,15 @@ export class CarController {
           this.appStartedCharging = d.mode !== 'min-soc' || this.run !== null;
           this.lastAmpsChangeAt = now;
           this.requestRead(PROXY_CACHE_MS + 2000);
-        } else if (d.mode === 'manual' && this.manual) {
-          const reason = this.state.lastError ?? 'unknown error';
-          if (/complete/i.test(reason)) this.manual = null; // the car considers itself full
+          return;
+        }
+        const reason = this.state.lastError ?? 'unknown error';
+        const full = /complete/i.test(reason);
+        if (full && this.completed && this.state.soc !== null && this.effectiveLimit()! <= this.completed.limit) {
+          this.completed.soc = this.state.soc;
+        }
+        if (d.mode === 'manual' && this.manual) {
+          if (full) this.manual = null;
           else if (++this.manual.startFailures >= MANUAL_ATTEMPTS) this.failManual(`Charging could not be started: ${reason}`);
         }
       } else if (d.amps !== this.state.requestedAmps && now - this.lastAmpsChangeAt >= AMPS_CHANGE_MIN_INTERVAL_MS) {
@@ -689,8 +721,7 @@ export class CarController {
       return;
     }
 
-    const belowLimit =
-      this.state.soc === null || this.state.chargeLimitSoc === null || this.state.soc < this.state.chargeLimitSoc;
+    const belowLimit = !this.reached(this.state.chargeLimitSoc);
 
     const previousWakeGaveData = this.scheduleWakes > 0 && (this.state.lastDataUpdate ?? 0) > this.lastScheduleWake;
     if (
@@ -702,7 +733,7 @@ export class CarController {
     ) {
       this.lastScheduleWake = now;
       this.scheduleWakes++;
-      if (this.state.soc !== null && this.state.soc >= this.run.targetSoc) {
+      if (this.reached(this.run.targetSoc)) {
         this.log.info(`Schedule active but car already at ${this.state.soc}% – not waking the car`);
       } else {
         await this.wake(v, 'schedule started');
@@ -893,6 +924,7 @@ export class CarController {
       lastScheduleCheck: this.lastScheduleCheck,
       lastSmartWake: this.lastSmartWake,
       manual: this.manual,
+      completed: this.completed,
       lastFullChargeAt: this.lastFullChargeAt,
     });
   }

@@ -70,7 +70,7 @@ export interface Schedule {
 export interface ChargingSettings {
   /** Solar surplus charging on/off. */
   smartEnabled: boolean;
-  /** Below this car SoC the car charges with max amps whenever it is plugged in and awake. 0 = off. */
+  /** Up to this car SoC the car charges with max amps when plugged in and awake (see RESUME_DELTA). 0 = off. */
   minSoc: number;
   /** Below this home battery SoC the home battery charges first; its charging power is not used for the car. */
   prioritySoc: number;

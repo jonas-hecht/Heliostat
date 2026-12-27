@@ -2,11 +2,16 @@ import type { CarDecision, CarSettings, ChargingSettings } from '../../shared/ty
 import type { ScheduleRun } from './schedule.ts';
 import type { SmartResult } from './smart.ts';
 
+/** Charging that has ended is resumed only this many % lower: at rest the SoC easily drops by 1 %. */
+export const RESUME_DELTA = 3;
+
 export interface DecideInput {
   charging: ChargingSettings;
   car: CarSettings;
   /** Latest known car data (may be old if the car sleeps). */
   carData: { pluggedIn: boolean | null; soc: number | null; chargeLimitSoc: number | null } | null;
+  /** The car is as full as its limit allows. */
+  limitReached: boolean;
   smart: SmartResult;
   run: ScheduleRun | null;
   /** "Charge now" was requested: charge to this SoC. null = not requested. */
@@ -34,7 +39,7 @@ export function decide(input: DecideInput): CarDecision {
   }
   const soc = carData.soc;
   const limit = carData.chargeLimitSoc;
-  if (soc !== null && limit !== null && soc >= limit) {
+  if (input.limitReached) {
     return { ...base, mode: 'idle', charge: null, amps: null, reason: `Charge limit of ${limit}% reached` };
   }
 
@@ -42,7 +47,8 @@ export function decide(input: DecideInput): CarDecision {
   if (input.manualTargetSoc !== null && (soc === null || soc < input.manualTargetSoc)) {
     demands.push({ mode: 'manual', amps: car.maxAmps, reason: `Charging to ${input.manualTargetSoc}% with ${car.maxAmps} A` });
   }
-  if (charging.minSoc > 0 && soc !== null && soc < charging.minSoc) {
+  const minSocStart = input.carCharging ? charging.minSoc : charging.minSoc - RESUME_DELTA + 1;
+  if (charging.minSoc > 0 && soc !== null && soc < minSocStart) {
     demands.push({ mode: 'min-soc', amps: car.maxAmps, reason: `Below minimum SoC (${soc}% < ${charging.minSoc}%)` });
   }
   if (run && (soc === null || soc < run.targetSoc)) {

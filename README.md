@@ -48,7 +48,7 @@ Four independent mechanisms; when several want to charge, the highest current wi
 | Mechanism | When | Current |
 | --- | --- | --- |
 | **Charge now** | chosen when changing the charge limit of a sleeping car; until the limit is reached, the car is unplugged or charging is stopped in the car, or 12 hours have passed | max |
-| **Minimum SoC** | car SoC below the minimum, plugged in and **awake** (never wakes the car) | max |
+| **Minimum SoC** | car SoC at least 3 % below the minimum (then up to it), plugged in and **awake** (never wakes the car) | max |
 | **Schedule** | from the start time until the target SoC is reached, the car is unplugged, or 12 hours have passed | schedule's |
 | **Solar charging** (toggle) | surplus ≥ minimum charging power for the start delay; until not enough surplus and configured home battery min threshold reached | follows the surplus |
 
