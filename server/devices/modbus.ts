@@ -7,10 +7,11 @@ import { Socket } from 'node:net';
  *  - sends unreliable MBAP length fields (we validate via the PDU byte count instead),
  *  - may fragment responses across TCP packets,
  *  - copes badly with parallel requests (we serialize everything over one connection).
- * Any error closes the socket; the next request reconnects.
+ * Any error resets the connection; the next request reconnects.
  */
 export class ModbusTcpClient {
   private socket: Socket | null = null;
+  private connectedAt = 0;
   private connecting: Promise<Socket> | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private txId = 0;
@@ -45,9 +46,18 @@ export class ModbusTcpClient {
     return p;
   }
 
+  /** Closes a connection older than `maxAgeMs`; the next request opens a new one. Call it between requests. */
+  retire(maxAgeMs: number): void {
+    if (this.socket && !this.pending && Date.now() - this.connectedAt >= maxAgeMs) this.close();
+  }
+
   close(): void {
+    this.drop((s) => s.destroy());
+  }
+
+  private drop(end: (s: Socket) => void): void {
     this.failPending(new Error('connection closed'));
-    this.socket?.destroy();
+    if (this.socket) end(this.socket);
     this.socket = null;
     this.connecting = null;
     this.buffer = Buffer.alloc(0);
@@ -68,7 +78,8 @@ export class ModbusTcpClient {
     return new Promise<number[]>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending = null;
-        this.close();
+        // Not a normal close: the kernel would keep retransmitting to the hanging dongle, which would keep its side open.
+        this.drop((s) => s.resetAndDestroy());
         reject(new Error(`modbus read ${address}+${count} timed out`));
       }, this.opts.requestTimeoutMs ?? 4000);
       this.pending = { socket, txId, count, resolve, reject, timer };
@@ -87,10 +98,10 @@ export class ModbusTcpClient {
         reject(new Error(`connect to ${this.host}:${this.port} timed out`));
       }, this.opts.connectTimeoutMs ?? 5000);
       s.setNoDelay(true);
-      s.setKeepAlive(true, 10_000);
       s.once('connect', () => {
         clearTimeout(timeout);
         this.socket = s;
+        this.connectedAt = Date.now();
         resolve(s);
       });
       s.on('data', (chunk: Buffer) => {

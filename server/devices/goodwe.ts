@@ -19,6 +19,13 @@ export interface InverterReading {
   };
 }
 
+/**
+ * The dongle silently stops answering on connections that are about 15 or 31 minutes old (measured), after which it is
+ * often gone for longer. So the connection is closed properly before that, right after a reading: the dongle then has
+ * the whole poll interval to free it.
+ */
+const MAX_CONNECTION_AGE_MS = 10 * 60_000;
+
 export interface InverterInfo {
   model: string;
   serial: string;
@@ -54,6 +61,7 @@ export class GoodweInverter {
     const run = new RegisterBlock(35100, await this.client.readHolding(35100, 125));
     const meter = await this.readMeter();
     const bms = new RegisterBlock(37000, await this.client.readHolding(37000, 24));
+    this.client.retire(MAX_CONNECTION_AGE_MS);
 
     const pvW = [35105, 35109, 35113, 35117].reduce((sum, a) => sum + Math.max(0, run.u32(a) ?? 0), 0);
     const batteryW = run.i32(35182);

@@ -93,8 +93,8 @@ Based on the proxy source and measurements on current Model 3 firmware:
 
 ### Unreliable devices
 
-- **Inverter**: one persistent Modbus connection, serialized requests, tolerant to the dongle's protocol quirks,
-  exponential back-off up to 60 s. Values older than 20 s (or two poll intervals + 5 s, if longer) count as offline; the UI shows the last values with a warning.
+- **Inverter**: one Modbus connection (renewed every 10 minutes, before the dongle drops it), serialized requests,
+  tolerant to the dongle's protocol quirks, exponential back-off up to 60 s (3 min once offline for 10 min). Values older than 20 s (or two poll intervals + 5 s, if longer) count as offline; the UI shows the last values with a warning.
   Energy for the time the inverter was offline is filled in from its lifetime counters (up to 48 h).
 - **Shelly**: polled every 10 s (30 s while offline). The desired state is re-applied as soon as the plug is back.
   Plug rule: on while the home battery SoC ≥ threshold, off below it, back on at threshold + 3 % (hysteresis).

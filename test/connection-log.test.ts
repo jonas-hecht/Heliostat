@@ -80,6 +80,44 @@ describe('InverterService with an unstable connection', () => {
   });
 });
 
+describe('InverterService retries', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('get rarer in a long outage and normal again afterwards', async () => {
+    vi.useFakeTimers();
+    let failing = true;
+    let reads = 0;
+    const svc = new InverterService({
+      settings: { ...defaultSettings.inverter, host: 'fake', pollIntervalSec: 45 },
+      log: nullLogger,
+      onReading: () => {},
+      onChange: () => {},
+      factory: () => ({
+        close() {},
+        read: async () => {
+          reads++;
+          if (failing) throw new Error('timed out');
+          return { ts: Date.now(), pvW: 1000, gridW: 0, batteryW: 0, batterySoc: 50, counters: null } as unknown as InverterReading;
+        },
+      }),
+    });
+    const during = async (min: number) => {
+      const before = reads;
+      await vi.advanceTimersByTimeAsync(min * 60_000);
+      return reads - before;
+    };
+    svc.start();
+    expect(await during(9)).toBeGreaterThanOrEqual(9);
+    await during(6);
+    expect(await during(60)).toBe(20);
+    failing = false;
+    await during(3);
+    expect(svc.state.online).toBe(true);
+    expect(await during(9)).toBe(12);
+    svc.stop();
+  });
+});
+
 describe('debug log entries', () => {
   it('are stored and streamed to the log viewer whatever the console log level is', async () => {
     const { Db } = await import('../server/db.ts');

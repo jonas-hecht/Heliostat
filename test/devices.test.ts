@@ -76,6 +76,36 @@ describe('ModbusTcpClient', () => {
     c.close();
   });
 
+  it('resets the connection after a timeout instead of leaving it half-open', async () => {
+    let ended: Promise<string> | undefined;
+    const port = await fakeModbus((_req, sock) => {
+      ended = new Promise((resolve) => {
+        sock.on('error', (e: NodeJS.ErrnoException) => resolve(e.code ?? 'error'));
+        sock.on('end', () => resolve('FIN'));
+      });
+    });
+    const c = new ModbusTcpClient('127.0.0.1', port, 247, { requestTimeoutMs: 100 });
+    await expect(c.readHolding(1, 1)).rejects.toThrow(/timed out/);
+    expect(await ended).toBe('ECONNRESET');
+  });
+
+  it('reuses its connection until it is retired', async () => {
+    const socks = new Set<Socket>();
+    const port = await fakeModbus((req, sock) => {
+      socks.add(sock);
+      sock.write(response(req, [42]));
+    });
+    const c = new ModbusTcpClient('127.0.0.1', port, 247);
+    await c.readHolding(1, 1);
+    c.retire(60_000);
+    await c.readHolding(1, 1);
+    expect(socks.size).toBe(1);
+    c.retire(0);
+    expect(await c.readHolding(1, 1)).toEqual([42]);
+    expect(socks.size).toBe(2);
+    c.close();
+  });
+
   it('fails fast when nothing listens', async () => {
     const c = new ModbusTcpClient('127.0.0.1', 1, 247, { connectTimeoutMs: 500 });
     await expect(c.readHolding(1, 1)).rejects.toThrow();

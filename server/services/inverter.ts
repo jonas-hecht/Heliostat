@@ -6,6 +6,10 @@ import { ConnectionLog } from './connection-log.ts';
 /** Data older than this is considered stale (inverter offline) – at least; see staleAfterMs(). */
 export const INVERTER_STALE_MS = 20_000;
 
+/** After this long offline, retry less often: the dongle seems to recover better when left alone. */
+const LONG_OFFLINE_MS = 10 * 60_000;
+const LONG_OFFLINE_RETRY_MS = 3 * 60_000;
+
 /** Stale threshold for a poll interval: one missed reading is tolerated. */
 export function staleAfterMs(pollIntervalSec: number): number {
   return Math.max(INVERTER_STALE_MS, pollIntervalSec * 2000 + 5000);
@@ -18,7 +22,7 @@ export interface InverterDevice {
 }
 
 /**
- * Polls the inverter. On errors it backs off exponentially (up to 60 s) and logs only state changes
+ * Polls the inverter. On errors it backs off exponentially (up to 60 s, 3 min in long outages) and logs only state changes
  * (online → offline → online), so a flaky WiFi dongle does not flood the log.
  */
 export class InverterService {
@@ -158,7 +162,8 @@ export class InverterService {
       }
       this.state = { ...this.state, online: !stale, lastError: msg };
       this.onChange();
-      const backoff = Math.min(60_000, interval * 2 ** Math.min(this.failures - 1, 5));
+      const longOffline = this.offlineSince !== null && Date.now() - this.offlineSince >= LONG_OFFLINE_MS;
+      const backoff = longOffline ? LONG_OFFLINE_RETRY_MS : Math.min(60_000, interval * 2 ** Math.min(this.failures - 1, 5));
       this.schedule(backoff);
     }
   }
